@@ -3,7 +3,7 @@
 .SYNOPSIS
     Installs or links the codex-orchestrator plugin into Antigravity's plugins directory.
 .DESCRIPTION
-    Without -Link, copies runtime plugin files (plugin.json, README.md, rules/, skills/)
+    Without -Link, copies runtime plugin files (plugin.json, LICENSE, README.md, rules/, skills/)
     into TargetDir. With -Link, creates a directory junction (Windows) or symlink (macOS/Linux)
     pointing to the repository root for local development.
 #>
@@ -63,7 +63,7 @@ if ($Link) {
 }
 else {
     [void](New-Item -ItemType Directory -Path $TargetDir -Force)
-    $runtimeItems = @("plugin.json", "README.md", "rules", "skills")
+    $runtimeItems = @("plugin.json", "LICENSE", "README.md", "rules", "skills")
     foreach ($item in $runtimeItems) {
         $src = Join-Path $repoRoot $item
         if (Test-Path -LiteralPath $src) {

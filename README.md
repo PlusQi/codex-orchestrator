@@ -2,7 +2,54 @@ English | [简体中文](README.zh-CN.md)
 
 # Codex Orchestrator (`codex-orchestrator`)
 
+<p>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat" alt="License: MIT" height="20" /></a>
+  <img src="https://img.shields.io/badge/version-0.1.0-10b981?style=flat" alt="Version 0.1.0" height="20" />
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat" alt="Platform" height="20" />
+  <img src="https://img.shields.io/badge/shell-pwsh%20%7C%20bash-0ea5e9?style=flat" alt="Shell" height="20" />
+</p>
+
 An Antigravity collaboration plugin built around the **Thin Leader / Fat Worker** architecture: keep Antigravity's main conversation clean, focused, and responsive while delegating context-heavy engineering work to the local OpenAI Codex CLI behind a **Context Firewall**.
+
+---
+
+## Quick Start: Copy-Paste Prompts for Antigravity
+
+Want Antigravity to set everything up for you? Copy and paste the prompt below directly into an **Antigravity** conversation:
+
+### 1. One-Step Install Prompt
+
+```text
+Please install and verify the Antigravity plugin codex-orchestrator (repo: https://github.com/PlusQi/codex-orchestrator):
+1. Check whether git, codex (`codex --version`), and the required shell runtime (`pwsh` 7+ on Windows, `bash` on macOS/Linux) are installed on this machine.
+2. Clone the repository into the Antigravity plugins directory (`$env:USERPROFILE\.gemini\config\plugins\codex-orchestrator` on Windows, `~/.gemini/config/plugins/codex-orchestrator` on macOS/Linux). If the target directory already exists, ask me before overwriting it.
+3. After cloning, run the bundled offline test suite `tests/test-run-codex.ps1` if `pwsh` is available (and run `bash -n` on `skills/codex-worker/scripts/run-codex.sh` and `scripts/install.sh` on macOS/Linux).
+4. Tell me how to enable Codex Orchestrator in Antigravity's Customizations / Plugins view, and remind me to verify that Codex CLI auth or `~/.codex/config.toml` gateway settings are ready.
+```
+
+### 2. Ready-to-Use Prompts After Enabling
+
+Once **Codex Orchestrator** is enabled in Antigravity, paste any of these into a new conversation:
+
+- **Enable session mode and map out a codebase**:
+```text
+Enable Codex mode: have Codex explore the core architecture, entry points, and module responsibilities of this repository, then summarize the findings for me concisely.
+```
+
+- **Enable session mode and implement a feature**:
+```text
+Enable Codex mode: I want to implement <describe your feature>. Align on the key design choices with me first, then compile a task brief for Codex to implement, test, and report back.
+```
+
+- **Single-turn cross-model code review (without enabling session mode)**:
+```text
+Ask Codex to do a cross-model code review on my current uncommitted changes, focusing on logic bugs, edge cases, and potential regressions.
+```
+
+- **Disable Codex delegation mid-session**:
+```text
+Disable Codex mode
+```
 
 ---
 
@@ -26,17 +73,43 @@ flowchart LR
 
 ---
 
+## Showcase
+
+### 1. Live Antigravity + Codex Collaboration (`开启 Codex 模式`)
+
+Real screenshot from a clean Antigravity session running `codex-orchestrator`: after enabling Codex mode, Antigravity compiles the task specification, dispatches a `read-only` Codex inspection behind the context firewall, and returns a concise summary to the main chat.
+
+![Live Antigravity + Codex Collaboration](docs/images/demo-antigravity-codex.png)
+
+### 2. Offline Mock Test Suite (7/7 Passing)
+
+Real PowerShell 7 console run of `pwsh -NoProfile -File tests/test-run-codex.ps1`, verifying argument assembly, `computer-use` mode behavior, session resume, UTF-8 Chinese stdin & truncation, diagnostics, `install.ps1` protections, and cross-platform script syntax with zero live LLM API calls.
+
+![Offline Mock Test Suite Output](docs/images/demo-offline-tests.png)
+
+---
+
 ## Session-Level Opt-In Switch Protocol
 
 To ensure ordinary conversations are never unexpectedly delegated to Codex, the plugin uses a **strict session-level opt-in** model (disabled by default in every new conversation):
 
 | Control Mode | Example Trigger | Scope |
 | :--- | :--- | :--- |
-| **Enable for Session** | Say `开启 Codex 模式` / `进入 Codex 协作模式` / `enable Codex mode` / `enter Codex collaboration mode` | Persists for the current conversation only; other conversations are unaffected |
+| **Enable for Session** | Say `开启 Codex 模式` / `进入 Codex 协作模式` / `enable Codex mode` / `enter Codex collaboration mode` (or invoke `/codex-worker` while stating to keep session mode active) | Persists for the current conversation only; other conversations are unaffected |
 | **Disable Mid-Session** | Say `关闭 Codex 模式` / `退出 Codex 模式` / `disable Codex mode` / `exit Codex mode` | Immediately stops autonomous delegation and restores standalone Antigravity handling |
-| **Single-Turn Invocation** | Without enabling session mode, say `让 Codex 帮我 Review 一下改动` or `ask Codex to review my changes` | Invokes Codex for that single turn only; does not enable autonomous delegation afterward |
+| **Single-Turn Invocation** | Without enabling session mode, say `让 Codex 帮我 Review 一下改动` or `ask Codex to review my changes` (or invoke `/codex-worker` for a one-off task without enabling session mode) | Invokes Codex for that single turn only; does not enable autonomous delegation afterward |
 
 > **Routing boundaries**: Even when Codex mode is active, trivial 1–2 step lookups, planning discussions, and Antigravity-native tools (such as `lark-*`, `gdrive`, built-in `browser`, and image generation) stay in Antigravity.
+
+### Practical Tip: Manual Skill Invocation & Multi-Turn Stickiness
+
+- **Why multi-turn drift can happen**:
+  1. Invoking `/codex-worker` with only a specific task (without stating that session mode should stay active) is treated as a **single-turn invocation**, so the next turn falls back to the default-off state.
+  2. Even after session mode is enabled, because the plugin enforces a conservative default-off gate and LLMs naturally bias toward calling built-in read/edit tools directly, Antigravity / Gemini can occasionally drift back to handling work itself after a few turns.
+- **Recommended practices**:
+  1. Use an explicit session-enable phrase (e.g., `enable Codex mode` / `开启 Codex 模式`), or include "keep Codex collaboration active for this session" when manually invoking `/codex-worker`.
+  2. [rules/AGENTS.md](rules/AGENTS.md) includes **session stickiness** guidance (defaulting heavy follow-up work to Codex and keeping a `[Codex Mode]` / `session_id` anchor in replies) to reduce multi-turn drift.
+  3. If the assistant starts handling heavy edits or long debugging loops directly in later turns, reply with `delegate this to Codex` / `resume the last Codex session_id` or re-invoke `/codex-worker` to re-anchor the workflow.
 
 ---
 
@@ -49,6 +122,10 @@ codex-orchestrator/
 ├── README.zh-CN.md                          # Simplified Chinese documentation
 ├── LICENSE                                  # MIT License
 ├── CONTRIBUTING.md                          # Contribution & dev setup guide
+├── docs/
+│   └── images/
+│       ├── demo-antigravity-codex.png       # Showcase: live Antigravity + Codex collaboration
+│       └── demo-offline-tests.png           # Showcase: offline mock test suite output
 ├── rules/
 │   └── AGENTS.md                            # Session opt-in switch & routing rules
 ├── skills/
@@ -159,7 +236,7 @@ Both wrapper scripts provide matching capabilities for Windows and Unix environm
 | `-Sandbox` | `read-only` \| `workspace-write` \| `danger-full-access` | Codex execution sandbox policy (default: `read-only`) |
 | `-Mode` | `code` \| `computer-use` | Execution mode (default: `code`) |
 | `-ResumeSessionId` | `<uuid>` \| `last` | Resume an existing Codex session for follow-up or rework |
-| `-Ephemeral` | switch | Run without persisting the session under Codex `sessions/` |
+| `-Ephemeral` | switch | Run without persisting the session under Codex `sessions/` (wrapper still writes run artifacts to `OutputDir`) |
 | `-Worktree` | switch | Run inside an isolated Git worktree for parallel write tasks |
 | `-Model` | `<string>` | Override model slug (defaults to `CODEX_WORKER_MODEL` or `config.toml`) |
 | `-ReasoningEffort` | `<string>` | Override `model_reasoning_effort` |
@@ -176,7 +253,7 @@ Both wrapper scripts provide matching capabilities for Windows and Unix environm
 | `--sandbox` | `read-only` \| `workspace-write` \| `danger-full-access` | Codex execution sandbox policy (default: `read-only`) |
 | `--mode` | `code` \| `computer-use` | Execution mode (default: `code`) |
 | `--resume` | `<uuid>` \| `last` | Resume an existing Codex session for follow-up or rework |
-| `--ephemeral` | flag | Run without persisting the session under Codex `sessions/` |
+| `--ephemeral` | flag | Run without persisting the session under Codex `sessions/` (wrapper still writes run artifacts to `OUTPUT_DIR`) |
 | `--worktree` | flag | Run inside an isolated Git worktree for parallel write tasks |
 | `--model` | `<string>` | Override model slug (defaults to `CODEX_WORKER_MODEL` or `config.toml`) |
 | `--reasoning-effort` | `<string>` | Override `model_reasoning_effort` |
@@ -215,10 +292,59 @@ pwsh -NoProfile -File tests/test-run-codex.ps1
 
 ## Customization Tips
 
-- **Pin a default model or reasoning level**: Export `CODEX_WORKER_MODEL` and `CODEX_WORKER_REASONING_EFFORT` in your shell profile, or leave them unset to follow `~/.codex/config.toml`.
+- **Pin a default model or reasoning level**: Export `CODEX_WORKER_MODEL` and `CODEX_WORKER_REASONING_EFFORT` in your shell profile, or leave them unset to follow `~/.codex/config.toml` (see the Magpie route group example below if using a local routing gateway).
 - **Route more or fewer tasks to Codex**: Edit [rules/AGENTS.md](rules/AGENTS.md) to tailor which tasks stay in Antigravity vs. go to Codex.
 - **Adjust the task brief template**: Customize the 4-section template and default flags in [skills/codex-worker/SKILL.md](skills/codex-worker/SKILL.md).
-- **Persist logs in a project folder**: Set `CODEX_WORKER_OUTPUT_DIR` when debugging complex multi-turn runs so `.prompt.md`, `.jsonl`, and `.summary.md` stay in a known directory.
+- **Persist logs in a project folder**: Set `CODEX_WORKER_OUTPUT_DIR` when debugging complex multi-turn runs so `.prompt.md`, `.jsonl`, and `.summary.md` stay in a known directory. Keep `CODEX_WORKER_OUTPUT_DIR` outside Git repositories (or add `*.prompt.md`, `*.jsonl`, `*.stderr.log`, and `*.summary.md` to the target repo's `.gitignore`), and redact local paths (`work_dir`, `codex_home`, log paths), `session_id`, and raw diagnostic snippets before sharing logs externally.
+
+### Example: Routing Codex Requests Through a Magpie Route Group
+
+If you proxy Codex CLI requests through a local **Magpie** gateway, route groups are typically exposed as virtual model slugs such as `auto/<your-route-group>` (for example, `auto/coding`). Because switching models interactively in the Codex Desktop App updates the `model` field in `~/.codex/config.toml`, pinning `CODEX_WORKER_MODEL` keeps `codex-worker` dispatches locked to your intended route group regardless of temporary desktop model switches.
+
+1. **Verify `~/.codex/config.toml` is connected to Magpie**
+
+   When Magpie is connected to Codex, `~/.codex/config.toml` typically contains the following key settings (replace placeholders with your actual local port and route group):
+
+   ```toml
+   model_provider = "magpie"
+   model_catalog_json = "magpie-models.json"
+   model = "auto/<your-route-group>"
+
+   [model_providers.magpie]
+   name = "magpie"
+   base_url = "http://127.0.0.1:<port>/v1"
+   wire_api = "responses"
+   ```
+
+2. **Pin `codex-worker` to your route group via environment variables**
+
+   **Windows (PowerShell 7+)**:
+
+   ```powershell
+   # Current shell session only
+   $env:CODEX_WORKER_MODEL = "auto/<your-route-group>"
+   $env:CODEX_WORKER_REASONING_EFFORT = "high"  # optional
+
+   # Persist for the current Windows user (takes effect in new terminals)
+   [Environment]::SetEnvironmentVariable("CODEX_WORKER_MODEL", "auto/<your-route-group>", "User")
+   [Environment]::SetEnvironmentVariable("CODEX_WORKER_REASONING_EFFORT", "high", "User")  # optional
+   ```
+
+   **macOS / Linux (`~/.zshrc` or `~/.bashrc`)**:
+
+   ```bash
+   export CODEX_WORKER_MODEL="auto/<your-route-group>"
+   export CODEX_WORKER_REASONING_EFFORT="high"  # optional
+   ```
+
+3. **Single-run override or fallback**
+
+   - Route a single task to another group: pass `-Model "auto/<other-group>"` (PowerShell) or `--model "auto/<other-group>"` (Bash).
+   - Bypass the environment variable for one run and fall back to `~/.codex/config.toml`: explicitly pass an empty string (`-Model ""` or `--model ""`).
+
+4. **Runtime note**
+
+   Ensure the Magpie local gateway is running before dispatching tasks, and confirm the route group slug matches your Magpie model catalog (`magpie-models.json`). If requests fail with local connection refused or timeout errors, check that the Magpie service is active first.
 
 ---
 
@@ -229,6 +355,7 @@ pwsh -NoProfile -File tests/test-run-codex.ps1
 - **`computer-use` mode fails with `node_repl` / pipe timeout**: Make sure **Codex Desktop App** is open and running in the background on Windows before using `-Mode computer-use`.
 - **Non-zero exit code or `(empty summary file)`**: Inspect the `stderr_log` and `jsonl_log` paths printed in the `=== CODEX RUN RESULT ===` block (along with the automatic `=== DIAGNOSTICS ===` tail output).
 - **Garbled non-ASCII characters in prompts**: Always pass multi-line or non-ASCII briefs via `-TaskFile` / `--task-file` saved as UTF-8; the wrapper scripts enforce UTF-8 (no BOM) across stdin/stdout/stderr.
+- **Antigravity stops delegating to Codex on later turns after enabling or invoking `/codex-worker`**: Invoking `/codex-worker` for a single task without declaring session mode reverts to default-off on the next turn, and in longer chats the model can occasionally drift back to built-in read/edit tools. Start with an explicit session-enable phrase (e.g., `enable Codex mode` / `/codex-worker enable Codex mode`), and if drift happens, follow up with `delegate this to Codex` / `resume the last Codex session_id` or re-invoke `/codex-worker` (see "Practical Tip: Manual Skill Invocation & Multi-Turn Stickiness" above).
 
 ---
 

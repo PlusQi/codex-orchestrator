@@ -15,7 +15,7 @@ description: >-
 
 # Codex Worker Dispatch Guide
 
-> **Opt-In Gate (Session-Level Control)**: Never invoke Codex autonomously by default. Only execute this workflow when Codex collaboration mode has been explicitly enabled in the current session, or when the user explicitly names Codex in the current turn.
+> **Opt-In Gate (Session-Level Control)**: Never invoke Codex autonomously by default. Only execute this workflow when Codex collaboration mode has been explicitly enabled in the current session (via an enable phrase or manual `/codex-worker` with session-enable intent), or when the user explicitly names Codex in the current turn. Once session-wide Codex mode is active, stay in Thin Leader mode across subsequent turns and keep delegating heavy execution (or resuming the recorded `session_id`) until disabled, instead of silently falling back to direct edits.
 
 This skill lets Antigravity (Thin Leader) dispatch high-context execution work to local OpenAI Codex CLI (`codex`) through the context-firewall wrapper scripts:
 - Windows (PowerShell 7+): [run-codex.ps1](./scripts/run-codex.ps1)
@@ -81,11 +81,11 @@ Default installed script paths (portable across machines):
 | Sandbox policy | `-Sandbox <policy>` | `--sandbox <policy>` | `read-only` \| `workspace-write` \| `danger-full-access` (default: `read-only`) |
 | Execution mode | `-Mode <mode>` | `--mode <mode>` | `code` \| `computer-use` (default: `code`) |
 | Resume session | `-ResumeSessionId <id>` | `--resume <id>` | `<uuid>` \| `last` |
-| Ephemeral session | `-Ephemeral` | `--ephemeral` | Skip saving session history; recommended for one-off read-only runs |
+| Ephemeral session | `-Ephemeral` | `--ephemeral` | Skip saving Codex session history (wrapper still writes run logs to `OutputDir`); recommended for one-off read-only runs |
 | Git worktree isolation | `-Worktree` | `--worktree` | Isolate concurrent write runs in separate Git worktrees |
 | Model override | `-Model <slug>` | `--model <slug>` | Defaults to `CODEX_WORKER_MODEL`; empty falls back to `~/.codex/config.toml` |
 | Reasoning effort | `-ReasoningEffort <lvl>` | `--reasoning-effort <lvl>` | Defaults to `CODEX_WORKER_REASONING_EFFORT` |
-| Log output dir | `-OutputDir <path>` | `--output-dir <path>` | Defaults to `CODEX_WORKER_OUTPUT_DIR`, else `<OS temp>/codex-worker-runs` |
+| Log output dir | `-OutputDir <path>` | `--output-dir <path>` | Defaults to `CODEX_WORKER_OUTPUT_DIR`, else `<OS temp>/codex-worker-runs`; keep outside Git repos or gitignore `*.prompt.md`, `*.jsonl`, `*.stderr.log`, `*.summary.md` |
 | Run label | `-RunName <name>` | `--run-name <name>` | Prefix for log filenames (default: `task`) |
 | Usage help | `Get-Help ...` | `-h` \| `--help` | Print script usage |
 
@@ -166,4 +166,4 @@ bash ~/.gemini/config/plugins/codex-orchestrator/skills/codex-worker/scripts/run
 
 - **Codex CLI authentication, API, or network/gateway errors** (e.g., unauthenticated session, invalid credentials, or unreachable custom base URL / local proxy configured in `~/.codex/config.toml`): Stop retrying immediately and ask the user to verify `codex login`, `OPENAI_API_KEY`, or their configured model provider/proxy service.
 - **`computer-use` mode fails with `node_repl` or `SKY_CUA_NATIVE_PIPE` pipe timeout**: The Windows Codex Desktop App is not running or its desktop bridge is not ready. Ask the user to open or restart the Codex Desktop App and retry.
-- **Wrapper exits non-zero with an empty summary**: Inspect the tail of `stderr_log` and error events in `jsonl_log` (at the paths printed by the wrapper) to diagnose the root cause before reporting to the user.
+- **Wrapper exits non-zero with an empty summary**: Inspect the tail of `stderr_log` and error events in `jsonl_log` (at the paths printed by the wrapper) to diagnose the root cause before reporting to the user. Redact local paths (`work_dir`, `codex_home`, log paths), `session_id`, and raw diagnostic snippets before sharing logs externally.

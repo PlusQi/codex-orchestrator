@@ -1,6 +1,9 @@
 .DS_Store
 Thumbs.db
 *.log
+*.prompt.md
+*.jsonl
+*.summary.md
 codex-worker-runs/
 tmp/
 .tmp/

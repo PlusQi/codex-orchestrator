@@ -76,7 +76,7 @@ if [[ "$LINK" -eq 1 ]]; then
     printf 'Linked codex-orchestrator plugin: %s -> %s\n' "$TARGET_DIR" "$REPO_ROOT"
 else
     mkdir -p "$TARGET_DIR"
-    for item in plugin.json README.md rules skills; do
+    for item in plugin.json LICENSE README.md rules skills; do
         src="${REPO_ROOT}/${item}"
         if [[ -e "$src" ]]; then
             cp -R "$src" "${TARGET_DIR}/${item}"

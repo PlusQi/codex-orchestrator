@@ -40,7 +40,10 @@ Before opening a PR, verify that your changes contain **no** personal paths, loc
 
 ```powershell
 # Example quick grep check across tracked/modified files
-git grep -nE "C:\\\\Users\\\\|/Users/|/home/|127\.0\.0\.1|localhost:[0-9]+"
+git grep -nE "([A-Za-z]:\\\\Users\\\\|/Users/|/home/|127\.0\.0\.1|localhost:[0-9]+)"
+
+# Verify commit authorship and committer emails before pushing publicly
+git log --format="%an <%ae> | %cn <%ce>"
 ```
 
 Keep all defaults generic (such as OS temp directories and environment-variable overrides) and keep `plugin.json`, `SKILL.md`, and docs portable across Windows, macOS, and Linux.
