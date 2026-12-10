@@ -1,0 +1,17 @@
+{
+  "name": "codex-orchestrator",
+  "displayName": "Codex Orchestrator",
+  "version": "0.1.0",
+  "description": "Thin Leader / Fat Worker multi-agent collaboration plugin with session-level opt-in and context-firewall wrappers. Keeps Antigravity lightweight for alignment, planning, and verification while delegating heavy codebase exploration, multi-file implementation, test loops, cross-model code review, and Windows desktop Computer Use to local OpenAI Codex CLI.",
+  "author": {
+    "name": "PlusQi",
+    "url": "https://github.com/PlusQi"
+  },
+  "homepage": "https://github.com/PlusQi/codex-orchestrator",
+  "repository": "https://github.com/PlusQi/codex-orchestrator",
+  "suggestedPrompts": [
+    "Enable Codex mode: ask Codex to explore this repository's architecture and give me a concise summary",
+    "Enable Codex mode: break this requirement into a task brief for Codex to implement and verify",
+    "Ask Codex to run a cross-model code review on the current uncommitted changes"
+  ]
+}
