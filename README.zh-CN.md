@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/shell-pwsh%20%7C%20bash-0ea5e9?style=flat" alt="Shell" height="20" />
 </p>
 
-基于 **「薄领导 + 重执行（Thin Leader / Fat Worker）」** 理念的本地 Antigravity 协作插件：通过**上下文防火墙（Context Firewall）**将高上下文消耗的工程执行任务委派给本地 OpenAI Codex CLI，让 Antigravity 主对话始终保持干净、敏捷与高信噪比。
+基于 **「薄领导 + 重执行（Thin Leader / Fat Worker）」** 理念的本地 Antigravity 协作插件：通过 **上下文防火墙（Context Firewall）** 将高上下文消耗的工程执行任务委派给本地 OpenAI Codex CLI，让 Antigravity 主对话始终保持干净、敏捷与高信噪比。
 
 ---
 
