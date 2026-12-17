@@ -19,7 +19,7 @@
 
 ### Delegate to Codex (activate `codex-worker` skill and invoke `run-codex.ps1` on Windows or `run-codex.sh` on macOS/Linux)
 - Codebase exploration across multiple files or unfamiliar/large repositories.
-- Multi-file edits, complex feature implementation, refactoring, or bug fixes.
+- Multi-file edits (>2 code files), complex feature implementation, refactoring, or bug fixes.
 - Iterative build/test/lint debugging loops driven by compiler or test output.
 - Batch tool or shell commands that generate large terminal logs or search output.
 - Independent cross-model code review of uncommitted changes or specific commits.
@@ -27,11 +27,11 @@
 
 ### Keep in Antigravity
 - Pure Q&A, requirement clarification, architecture discussions, and trade-off decisions.
-- Trivial 1–2 step tasks (reading a single short file, checking `git status`, one- or two-line edits).
+- Trivial 1–2 step tasks (reading a single short file, checking `git status`), lightweight code changes touching **≤2 code files** (without an iterative build/test debugging loop), and **pure documentation / SDD / Markdown / rule changes** — handle these directly in Antigravity without delegating to Codex.
 - Host-native integrations and specialized capabilities: e.g., workspace/productivity plugins (such as Feishu/Lark, Google Drive, Slack), the built-in browser subagent for web pages, and image generation.
 
 ## 3. Context Firewall & Verification
 
 1. **Keep Raw Logs Out of Primary Context**: Never paste raw Codex JSONL event streams or full terminal logs into the conversation. Consume only the compact `=== SUMMARY ===` block and `session_id` printed by `run-codex.ps1` / `run-codex.sh`; inspect the recorded `stderr_log` / `jsonl_log` paths only when diagnosing a failure.
-2. **Preserve `session_id` for Follow-Ups**: Record the `session_id` returned by each run. When the user requests revisions or a run needs rework, pass `-ResumeSessionId` (`run-codex.ps1`) or `--resume` (`run-codex.sh`) to continue in the same Codex session without repeating background context.
+2. **Scoped Rework Over Blind Resume**: Record the `session_id` returned by each run. Use `-ResumeSessionId` (`run-codex.ps1`) or `--resume` (`run-codex.sh`) only for short, immediate follow-ups; for long sessions, multi-round rework, or after a timeout, prefer starting a fresh session with a compact, self-contained brief.
 3. **Verify Before Reporting**: For any code-modifying task, confirm that Codex reported concrete verification commands and results before reporting completion; when appropriate, run a quick `git status --short` or `git diff --stat` spot-check in Antigravity before summarizing to the user.

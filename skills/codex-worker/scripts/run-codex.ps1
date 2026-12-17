@@ -19,9 +19,11 @@ param(
     [switch]$Ephemeral,
     [switch]$Worktree,
     [string]$Model = $(if ($env:CODEX_WORKER_MODEL) { $env:CODEX_WORKER_MODEL } else { "" }),
-    [string]$ReasoningEffort = $(if ($env:CODEX_WORKER_REASONING_EFFORT) { $env:CODEX_WORKER_REASONING_EFFORT } else { "" }),
+    [string]$ReasoningEffort = $(if ($env:CODEX_WORKER_REASONING_EFFORT) { $env:CODEX_WORKER_REASONING_EFFORT } else { "medium" }),
     [string]$OutputDir = $(if ($env:CODEX_WORKER_OUTPUT_DIR) { $env:CODEX_WORKER_OUTPUT_DIR } else { Join-Path ([System.IO.Path]::GetTempPath()) "codex-worker-runs" }),
-    [string]$RunName = "task"
+    [string]$RunName = "task",
+    [ValidateRange(0, 86400)]
+    [int]$TimeoutSeconds = 600
 )
 
 Set-StrictMode -Version Latest
@@ -228,6 +230,7 @@ $proc = [System.Diagnostics.Process]::new()
 $proc.StartInfo = $psi
 
 $exitCode = 1
+$timedOut = $false
 try {
     if (-not $proc.Start()) {
         throw "Failed to start Codex process: $($psi.FileName)"
@@ -242,10 +245,27 @@ try {
     $stdinWriter.Flush()
     $stdinWriter.Close()
 
-    $proc.WaitForExit()
-    $stdoutText = $stdoutTask.GetAwaiter().GetResult()
-    $stderrText = $stderrTask.GetAwaiter().GetResult()
-    $exitCode = $proc.ExitCode
+    if ($TimeoutSeconds -gt 0) {
+        $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
+        if (-not $exited) {
+            $timedOut = $true
+            try { $proc.Kill($true) } catch { try { $proc.Kill() } catch {} }
+            try { [void]$proc.WaitForExit(5000) } catch {}
+        }
+    }
+
+    if ($timedOut) {
+        $stdoutText = if ($stdoutTask.Wait(5000)) { $stdoutTask.Result } else { "" }
+        $stderrText = if ($stderrTask.Wait(5000)) { $stderrTask.Result } else { "" }
+        $exitCode = 124
+    }
+    else {
+        # Parameterless WaitForExit ensures redirected output/error streams flush completely
+        $proc.WaitForExit()
+        $stdoutText = $stdoutTask.GetAwaiter().GetResult()
+        $stderrText = $stderrTask.GetAwaiter().GetResult()
+        $exitCode = $proc.ExitCode
+    }
 
     [System.IO.File]::WriteAllText($jsonlFile, $(if ($null -eq $stdoutText) { "" } else { $stdoutText }), $utf8NoBom)
     [System.IO.File]::WriteAllText($stderrFile, $(if ($null -eq $stderrText) { "" } else { $stderrText }), $utf8NoBom)
@@ -264,6 +284,10 @@ Write-Output "mode: $Mode"
 Write-Output "model: $effectiveModel"
 if (-not [string]::IsNullOrWhiteSpace($ReasoningEffort)) {
     Write-Output "reasoning_effort: $ReasoningEffort"
+}
+Write-Output "timeout_seconds: $TimeoutSeconds"
+if ($timedOut) {
+    Write-Output "timed_out: true"
 }
 Write-Output "sandbox: $Sandbox"
 Write-Output "work_dir: $resolvedWorkDir"
@@ -293,6 +317,34 @@ if (Test-Path -LiteralPath $summaryFile) {
 
 if (-not $hasSummary) {
     Write-Output "(empty summary file)"
+}
+
+if ($timedOut) {
+    Write-Output ""
+    Write-Output "=== TIMEOUT ==="
+    Write-Output "Execution exceeded $TimeoutSeconds seconds; the Codex process tree was terminated (exit_code: 124)."
+    Write-Output "Partial edits may already exist in $resolvedWorkDir. Inspect 'git status --short' / 'git diff --stat' before retrying or continuing with a scoped brief."
+    try {
+        $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
+        if ($gitCmd) {
+            $insideGit = & $gitCmd.Source -C $resolvedWorkDir rev-parse --is-inside-work-tree 2>$null
+            if ($LASTEXITCODE -eq 0 -and "$insideGit".Trim() -eq "true") {
+                $gitChanges = @(& $gitCmd.Source -C $resolvedWorkDir status --short 2>$null)
+                if ($LASTEXITCODE -eq 0) {
+                    if ($gitChanges.Count -gt 0) {
+                        Write-Output "--- Detected partial git changes (up to 30 lines) ---"
+                        $gitChanges | Select-Object -First 30 | ForEach-Object { Write-Output $_ }
+                    }
+                    else {
+                        Write-Output "(no uncommitted git changes detected)"
+                    }
+                }
+            }
+        }
+    }
+    catch {
+        # Best-effort inspection only; never fail output formatting
+    }
 }
 
 if (($exitCode -ne 0) -or (-not $hasSummary)) {

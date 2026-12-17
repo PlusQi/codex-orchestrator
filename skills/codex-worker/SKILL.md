@@ -29,19 +29,32 @@ Both wrappers feed prompts over UTF-8 stdin, isolate raw JSONL and stderr logs i
 2. **Compile a Structured Task Brief**: Write an unambiguous brief using the 4-section template below. Write longer briefs to a temporary `.md` file and pass `-TaskFile` / `--task-file`; short follow-ups can use `-Prompt` / `--prompt`.
 3. **Invoke the Wrapper Script**:
    - Choose `-Mode` / `--mode` (`code` or `computer-use`) and `-Sandbox` / `--sandbox` (`read-only`, `workspace-write`, or `danger-full-access`).
-   - Model selection: `-Model` / `--model` defaults to `$env:CODEX_WORKER_MODEL` / `$CODEX_WORKER_MODEL` (if unset or empty, Codex falls back to `~/.codex/config.toml`). Reasoning effort defaults to `$env:CODEX_WORKER_REASONING_EFFORT` / `$CODEX_WORKER_REASONING_EFFORT`.
-   - When calling `run_command`, set `WaitMsBeforeAsync` to `5000`–`10000` and `NotificationTimeoutSeconds` to `300`–`600`.
+   - Model & reasoning effort: `-Model` / `--model` defaults to `$env:CODEX_WORKER_MODEL` / `$CODEX_WORKER_MODEL` (if unset or empty, Codex falls back to `~/.codex/config.toml`). In `run-codex.ps1`, `-ReasoningEffort` defaults to `$env:CODEX_WORKER_REASONING_EFFORT` or `"medium"` (avoiding silently inheriting `"max"` from `~/.codex/config.toml`; pass `-ReasoningEffort ""` to inherit `config.toml`). Choose effort by scenario (see table below).
+   - Timeout control: `run-codex.ps1` enforces `-TimeoutSeconds` (default `600`; pass `0` to disable). On timeout, it terminates the Codex process tree, exits with `124`, and prints a `=== TIMEOUT ===` section noting possible partial changes.
+   - When calling `run_command`, set `WaitMsBeforeAsync` to `5000`–`10000` and `NotificationTimeoutSeconds` to `300`–`600` (match or slightly exceed `-TimeoutSeconds`).
 4. **Verify & Summarize**:
    - Read only the wrapper's `=== SUMMARY ===` output and `session_id`. Do **not** read `jsonl_log` into the primary conversation unless troubleshooting a failure.
    - For code changes, confirm Codex ran and reported specific build/test checks; run a quick `git status --short` or `git diff --stat` spot-check if needed.
    - Report the outcome, modified files, verification status, and any open decisions concisely to the user.
-5. **Resume in the Same Session**: If the user requests follow-up tweaks or checks failed, resume the existing Codex session with `-ResumeSessionId <session_id>` (or `--resume <session_id>`), or `last`, so Codex keeps its prior context.
+5. **Rework Strategy (Short Follow-Up vs. Fresh Brief)**:
+   - Use `-ResumeSessionId <session_id>` / `--resume <session_id>` (or `last`) **only** for immediate, short follow-ups on a compact session (1–2 quick tweaks or an extra test run).
+   - For long sessions (multiple rework rounds, heavy file reads, or after a timeout) or when switching to a narrower/different sub-issue, **prefer starting a fresh session with a compact, self-contained brief** rather than blindly resuming—this keeps Codex fast, focused, and below timeout limits.
+
+### ReasoningEffort Selection by Scenario
+
+| Scenario | Recommended `-ReasoningEffort` | Rationale |
+| :--- | :--- | :--- |
+| Feature implementation, refactoring, build/test debugging loops, routine exploration | `medium` (default) | Best speed/quality balance for iterative coding |
+| Cross-model Code Review, subtle/hard bug root-cause analysis, complex architecture trade-offs | `high` | Deeper analysis where defect detection matters |
+| Exhaustive deep reasoning | `xhigh` / `max` | **Only** when explicitly requested by the user (high latency & timeout risk) |
 
 ---
 
-## 2. Structured Task Brief Template
+## 2. Task Brief Templates
 
-Structure every non-trivial brief using these four sections (write the brief in English or match the user's/repo's language):
+### A. Standard Task Brief Template (Complex / Multi-File Tasks)
+
+Structure complex or multi-file briefs using these four sections (write the brief in English or match the user's/repo's language):
 
 ```markdown
 ## Goal & Context
@@ -61,6 +74,46 @@ Return a concise structured summary with:
 2. Changed files or key findings (bulleted list with paths and line numbers)
 3. Verification commands & observed results (pass/fail and key counts)
 4. Open risks or items needing human decision ("None" if none)
+```
+
+### B. Compact Task Brief Template (Scoped Tasks & Fresh-Session Rework)
+
+Use this lightweight template for targeted fixes, single-concern tasks, or fresh-session rework after a long/timed-out session:
+
+```markdown
+## Task
+<1-2 sentences stating the exact problem or change needed>
+
+## Target Files & Bounds
+- WorkDir: <target path>
+- Touch only: <exact file paths or narrow directory>
+- Skip: <anything out of scope; do not re-audit unrelated modules>
+
+## Verification & Report (<= 10 lines)
+- Run: `<exact test/build command>`
+- Return: outcome (1 line), changed files (`path:line`), and command result (pass/fail + counts).
+```
+
+### C. Code Review Template (P0/P1 Only)
+
+Always invoke with `-Sandbox read-only -Ephemeral -ReasoningEffort high` so review stays read-only and skips low-value nitpicks:
+
+```markdown
+## Review Target & Scope
+- Working directory: <target path>
+- Diff / files to review: <e.g., `git diff` / `git diff main...HEAD` / explicit file list>
+- Read-only: do not modify any files.
+
+## Severity Filter (P0 / P1 ONLY)
+Report ONLY blocking or high-impact issues:
+- **P0 (Blocker)**: crashes, data loss/corruption, security vulnerabilities, auth/permission bypass, broken build/startup.
+- **P1 (Major Bug)**: incorrect business logic, race conditions, resource leaks, broken edge-case handling, missing error propagation, test/contract regressions.
+- **Ignore**: P2/minor style, naming preferences, formatting, missing comments, or speculative refactors.
+
+## Reporting Format (<= 20 lines)
+- Verdict: `PASS` (no P0/P1 found) or `CHANGES_REQUESTED`
+- Findings (omit if `PASS`): `- [P0|P1] <path>:<line> — <concrete failure mode & minimal fix>`
+- Checks inspected/run: <commands and observed output>
 ```
 
 ---
@@ -84,20 +137,21 @@ Default installed script paths (portable across machines):
 | Ephemeral session | `-Ephemeral` | `--ephemeral` | Skip saving Codex session history (wrapper still writes run logs to `OutputDir`); recommended for one-off read-only runs |
 | Git worktree isolation | `-Worktree` | `--worktree` | Isolate concurrent write runs in separate Git worktrees |
 | Model override | `-Model <slug>` | `--model <slug>` | Defaults to `CODEX_WORKER_MODEL`; empty falls back to `~/.codex/config.toml` |
-| Reasoning effort | `-ReasoningEffort <lvl>` | `--reasoning-effort <lvl>` | Defaults to `CODEX_WORKER_REASONING_EFFORT` |
+| Reasoning effort | `-ReasoningEffort <lvl>` | `--reasoning-effort <lvl>` | `run-codex.ps1` defaults to `CODEX_WORKER_REASONING_EFFORT` or `"medium"` (pass `""` to inherit `config.toml`); `run-codex.sh` defaults to `CODEX_WORKER_REASONING_EFFORT` |
+| Timeout (PowerShell) | `-TimeoutSeconds <sec>` | — | `run-codex.ps1` only; default `600` (`0` disables). Terminates process tree with exit code `124` and outputs partial-changes hint |
 | Log output dir | `-OutputDir <path>` | `--output-dir <path>` | Defaults to `CODEX_WORKER_OUTPUT_DIR`, else `<OS temp>/codex-worker-runs`; keep outside Git repos or gitignore `*.prompt.md`, `*.jsonl`, `*.stderr.log`, `*.summary.md` |
 | Run label | `-RunName <name>` | `--run-name <name>` | Prefix for log filenames (default: `task`) |
 | Usage help | `Get-Help ...` | `-h` \| `--help` | Print script usage |
 
 ### A. Read-Only Exploration / Architecture Review / Cross-Model Code Review
 
-Always pass `-Ephemeral` / `--ephemeral` for one-off read-only runs so session history stays clean (omit it only if you plan to resume and dig deeper).
+Always pass `-Ephemeral` / `--ephemeral` for one-off read-only runs so session history stays clean (omit it only if you plan to resume and dig deeper). For cross-model Code Review or subtle root-cause investigation, add `-ReasoningEffort high` / `--reasoning-effort high` and use the P0/P1-only Review template above.
 
 Windows (`pwsh`):
 ```powershell
 pwsh -NoProfile -File "~/.gemini/config/plugins/codex-orchestrator/skills/codex-worker/scripts/run-codex.ps1" `
   -WorkDir "<project-dir>" `
-  -Mode code -Sandbox read-only -RunName "review" -Ephemeral `
+  -Mode code -Sandbox read-only -ReasoningEffort high -RunName "review" -Ephemeral `
   -TaskFile "<task-brief-path>"
 ```
 
@@ -105,7 +159,7 @@ macOS / Linux (`bash`):
 ```bash
 bash ~/.gemini/config/plugins/codex-orchestrator/skills/codex-worker/scripts/run-codex.sh \
   --work-dir "<project-dir>" \
-  --mode code --sandbox read-only --run-name "review" --ephemeral \
+  --mode code --sandbox read-only --reasoning-effort high --run-name "review" --ephemeral \
   --task-file "<task-brief-path>"
 ```
 
@@ -142,6 +196,8 @@ pwsh -NoProfile -File "~/.gemini/config/plugins/codex-orchestrator/skills/codex-
 
 ### D. Same-Session Rework / Follow-Up
 
+Only use `-ResumeSessionId` / `--resume` for short, immediate follow-ups on a compact session (1–2 quick tweaks). If the session has already grown long, gone through multiple rework rounds, or timed out (`exit_code: 124`), start a **fresh session** with the Compact Task Brief Template pointing to the exact files and remaining errors.
+
 Windows (`pwsh`):
 ```powershell
 pwsh -NoProfile -File "~/.gemini/config/plugins/codex-orchestrator/skills/codex-worker/scripts/run-codex.ps1" `
@@ -166,4 +222,5 @@ bash ~/.gemini/config/plugins/codex-orchestrator/skills/codex-worker/scripts/run
 
 - **Codex CLI authentication, API, or network/gateway errors** (e.g., unauthenticated session, invalid credentials, or unreachable custom base URL / local proxy configured in `~/.codex/config.toml`): Stop retrying immediately and ask the user to verify `codex login`, `OPENAI_API_KEY`, or their configured model provider/proxy service.
 - **`computer-use` mode fails with `node_repl` or `SKY_CUA_NATIVE_PIPE` pipe timeout**: The Windows Codex Desktop App is not running or its desktop bridge is not ready. Ask the user to open or restart the Codex Desktop App and retry.
+- **Timeout (`exit_code: 124`, `timed_out: true`)**: The wrapper terminated the Codex process tree after `-TimeoutSeconds` (default `600`). Check the `=== TIMEOUT ===` section and run `git status --short` / `git diff --stat` to inspect partial edits already written to disk; keep valid work and dispatch a **fresh** scoped brief for the remaining delta (or raise `-TimeoutSeconds` only when justified).
 - **Wrapper exits non-zero with an empty summary**: Inspect the tail of `stderr_log` and error events in `jsonl_log` (at the paths printed by the wrapper) to diagnose the root cause before reporting to the user. Redact local paths (`work_dir`, `codex_home`, log paths), `session_id`, and raw diagnostic snippets before sharing logs externally.

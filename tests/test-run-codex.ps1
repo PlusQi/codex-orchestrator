@@ -91,6 +91,7 @@ function Reset-MockEnv {
     $env:MOCK_CODEX_SUMMARY = "Mock summary complete."
     $env:MOCK_CODEX_STDERR = ""
     $env:MOCK_CODEX_EXIT_CODE = "0"
+    $env:MOCK_CODEX_SLEEP_SECONDS = ""
     Remove-Item -LiteralPath $env:MOCK_CODEX_LOG_ARGS, $env:MOCK_CODEX_LOG_STDIN -Force -ErrorAction SilentlyContinue
 }
 
@@ -135,6 +136,10 @@ if ($env:MOCK_CODEX_LOG_STDIN) {
 
 if ($summaryOutPath -and $null -ne $env:MOCK_CODEX_SUMMARY) {
     [System.IO.File]::WriteAllText($summaryOutPath, $env:MOCK_CODEX_SUMMARY, $utf8NoBom)
+}
+
+if (-not [string]::IsNullOrEmpty($env:MOCK_CODEX_SLEEP_SECONDS)) {
+    Start-Sleep -Seconds ([int]$env:MOCK_CODEX_SLEEP_SECONDS)
 }
 
 if (-not [string]::IsNullOrEmpty($env:MOCK_CODEX_JSONL)) {
@@ -225,7 +230,7 @@ exit $code
         Assert-NotContains ($logged2 -join " ") "--ephemeral" "no --ephemeral when omitted"
         Assert-NotContains ($logged2 -join " ") "--worktree" "no --worktree when omitted"
 
-        # Empty model falls back to (from config.toml)
+        # Empty model falls back to (from config.toml); ReasoningEffort defaults to medium
         Reset-MockEnv
         $res3 = Invoke-RunCodex -Arguments @(
             "-WorkDir", $workDir,
@@ -233,8 +238,24 @@ exit $code
             "-RunName", "unit_a3"
         )
         Assert-Equal 0 $res3.ExitCode "default config model exit code"
+        $logged3 = @(ConvertFrom-Json ([System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_ARGS, $utf8NoBom)))
+        Assert-True ($logged3 -contains 'model_reasoning_effort="medium"') "default reasoning effort is medium"
         Assert-Contains $res3.Output "model: (from config.toml)" "empty model displays config.toml fallback"
-        Assert-NotContains $res3.Output "reasoning_effort:" "empty reasoning effort omitted from stdout"
+        Assert-Contains $res3.Output "reasoning_effort: medium" "default reasoning effort printed"
+        Assert-Contains $res3.Output "timeout_seconds: 600" "default timeout_seconds printed"
+
+        # Explicit empty ReasoningEffort omits model_reasoning_effort to inherit config.toml
+        Reset-MockEnv
+        $res4 = Invoke-RunCodex -Arguments @(
+            "-WorkDir", $workDir,
+            "-Prompt", "Inherit config reasoning effort",
+            "-ReasoningEffort", "",
+            "-RunName", "unit_a4"
+        )
+        Assert-Equal 0 $res4.ExitCode "empty reasoning effort exit code"
+        $logged4 = @(ConvertFrom-Json ([System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_ARGS, $utf8NoBom)))
+        Assert-NotContains ($logged4 -join " ") "model_reasoning_effort" "empty reasoning effort omits config flag"
+        Assert-NotContains $res4.Output "reasoning_effort:" "empty reasoning effort omitted from stdout"
     }
 
     # (b) computer-use mode keeps node_repl
@@ -335,6 +356,25 @@ exit $code
         Assert-Contains $res.Output "mock stderr line 2" "stderr line included"
     }
 
+    # (e2) TimeoutSeconds enforcement
+    Run-TestCase "(e2) TimeoutSeconds terminates slow process with exit code 124" {
+        Reset-MockEnv
+        $env:CODEX_WORKER_OUTPUT_DIR = $outBaseDir
+        $env:MOCK_CODEX_SLEEP_SECONDS = "10"
+        $env:MOCK_CODEX_SUMMARY = ""
+
+        $res = Invoke-RunCodex -Arguments @(
+            "-WorkDir", $workDir,
+            "-Prompt", "Slow task",
+            "-TimeoutSeconds", "2",
+            "-RunName", "unit_timeout"
+        )
+        Assert-Equal 124 $res.ExitCode "timeout returns exit code 124"
+        Assert-Contains $res.Output "timeout_seconds: 2" "stdout prints timeout_seconds"
+        Assert-Contains $res.Output "timed_out: true" "stdout prints timed_out flag"
+        Assert-Contains $res.Output "=== TIMEOUT ===" "stdout prints TIMEOUT section"
+    }
+
     # (f) scripts/install.ps1 copy mode, refuse overwrite without -Force, overwrite with -Force
     Run-TestCase "(f) install.ps1 copy mode and -Force overwrite protection" {
         $installTarget = Join-Path $tempRoot "plugin-install-target"
@@ -429,7 +469,7 @@ finally {
             Set-Item "Env:$($pair[0])" $pair[1]
         }
     }
-    Remove-Item Env:MOCK_CODEX_LOG_ARGS, Env:MOCK_CODEX_LOG_STDIN, Env:MOCK_CODEX_JSONL, Env:MOCK_CODEX_SUMMARY, Env:MOCK_CODEX_STDERR, Env:MOCK_CODEX_EXIT_CODE -ErrorAction SilentlyContinue
+    Remove-Item Env:MOCK_CODEX_LOG_ARGS, Env:MOCK_CODEX_LOG_STDIN, Env:MOCK_CODEX_JSONL, Env:MOCK_CODEX_SUMMARY, Env:MOCK_CODEX_STDERR, Env:MOCK_CODEX_EXIT_CODE, Env:MOCK_CODEX_SLEEP_SECONDS -ErrorAction SilentlyContinue
 
     if (Test-Path -LiteralPath $tempRoot) {
         Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
