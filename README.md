@@ -3,7 +3,7 @@ English | [简体中文](README.zh-CN.md)
 # Codex Orchestrator (`codex-orchestrator`)
 
 <p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat" alt="License: MIT" height="20" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" height="20" /></a>
   <img src="https://img.shields.io/badge/version-0.1.0-10b981?style=flat" alt="Version 0.1.0" height="20" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat" alt="Platform" height="20" />
   <img src="https://img.shields.io/badge/shell-pwsh%20%7C%20bash-0ea5e9?style=flat" alt="Shell" height="20" />
@@ -120,7 +120,7 @@ codex-orchestrator/
 ├── plugin.json                              # Antigravity plugin manifest
 ├── README.md                                # English documentation (primary)
 ├── README.zh-CN.md                          # Simplified Chinese documentation
-├── LICENSE                                  # MIT License
+├── LICENSE                                  # MITNC-1.0 License
 ├── CONTRIBUTING.md                          # Contribution & dev setup guide
 ├── docs/
 │   └── images/
@@ -361,4 +361,4 @@ If you proxy Codex CLI requests through a local **Magpie** gateway, route groups
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under [MITNC-1.0](LICENSE). This custom source-available license is derived from MIT.

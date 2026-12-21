@@ -3,7 +3,7 @@
 # Codex Orchestrator (`codex-orchestrator`)
 
 <p>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat" alt="License: MIT" height="20" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" height="20" /></a>
   <img src="https://img.shields.io/badge/version-0.1.0-10b981?style=flat" alt="Version 0.1.0" height="20" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat" alt="Platform" height="20" />
   <img src="https://img.shields.io/badge/shell-pwsh%20%7C%20bash-0ea5e9?style=flat" alt="Shell" height="20" />
@@ -120,7 +120,7 @@ codex-orchestrator/
 ├── plugin.json                              # Antigravity 插件清单
 ├── README.md                                # 英文主文档
 ├── README.zh-CN.md                          # 简体中文完整说明
-├── LICENSE                                  # MIT 开源协议
+├── LICENSE                                  # MITNC-1.0 许可证
 ├── CONTRIBUTING.md                          # 贡献与本地开发指南
 ├── docs/
 │   └── images/
@@ -359,6 +359,6 @@ pwsh -NoProfile -File tests/test-run-codex.ps1
 
 ---
 
-## 开源协议
+## 许可证
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MITNC-1.0](LICENSE) 授权。该自定义许可证源自 MIT，具体条款请参阅 LICENSE。
