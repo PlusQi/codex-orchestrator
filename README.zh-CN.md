@@ -162,7 +162,15 @@ codex-orchestrator/
 
 GitHub 仓库：`https://github.com/PlusQi/codex-orchestrator`
 
-### 方式一：直接克隆到 Antigravity 插件目录
+### 方式一：Antigravity CLI（`agy`）一行安装
+
+如果本机已安装 Antigravity CLI（`agy`）：
+
+```bash
+agy plugin install https://github.com/PlusQi/codex-orchestrator
+```
+
+### 方式二：直接克隆到 Antigravity 插件目录
 
 仓库根目录本身即是一个合法的 Antigravity 插件，可直接克隆至插件目录：
 
@@ -176,7 +184,7 @@ git clone https://github.com/PlusQi/codex-orchestrator ~/.gemini/config/plugins/
 git clone https://github.com/PlusQi/codex-orchestrator "$env:USERPROFILE\.gemini\config\plugins\codex-orchestrator"
 ```
 
-### 方式二：克隆到任意目录并运行安装脚本
+### 方式三：克隆到任意目录并运行安装脚本
 
 将仓库克隆到任意位置后，运行内置安装脚本（支持自定义目标目录、软链接开发模式与强制覆盖）：
 
@@ -215,7 +223,7 @@ bash scripts/install.sh
 | 环境变量 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `CODEX_WORKER_MODEL` | *（空）* | 传递给 `codex exec -m` 的默认模型名称；为空或未设置时，自动回退读取 `~/.codex/config.toml` 中的默认模型。 |
-| `CODEX_WORKER_REASONING_EFFORT` | *（空）* | 默认的 `model_reasoning_effort`（如 `low`、`medium`、`high`）；为空时遵循 Codex CLI 默认设置。 |
+| `CODEX_WORKER_REASONING_EFFORT` | `medium` | 默认的 `model_reasoning_effort`（如 `low`、`medium`、`high`）；显式传入 `-ReasoningEffort ""` / `--reasoning-effort ""` 可忽略覆盖并继承 `~/.codex/config.toml`。 |
 | `CODEX_WORKER_OUTPUT_DIR` | `<系统临时目录>/codex-worker-runs` | 存放每次执行的 `.prompt.md`、`.jsonl`、`.stderr.log` 与 `.summary.md` 的日志目录。 |
 
 显式传入的命令行参数（`-Model` / `--model`、`-ReasoningEffort` / `--reasoning-effort`、`-OutputDir` / `--output-dir`）优先级始终高于环境变量。
@@ -239,9 +247,10 @@ Windows 与 Unix 封装脚本提供对等的参数接口。
 | `-Ephemeral` | switch | 临时会话模式，不在 Codex `sessions/` 中持久化记录（封装脚本仍会在 `OutputDir` 写出本次运行产物） |
 | `-Worktree` | switch | 在独立 Git worktree 中运行，避免并发写任务互相冲突 |
 | `-Model` | `<string>` | 单次覆盖模型（默认读取 `CODEX_WORKER_MODEL` 或 `config.toml`） |
-| `-ReasoningEffort` | `<string>` | 单次覆盖推理强度 `model_reasoning_effort` |
+| `-ReasoningEffort` | `<string>` | 单次覆盖推理强度 `model_reasoning_effort`（默认读取 `CODEX_WORKER_REASONING_EFFORT` 或 `medium`；传 `""` 继承 `config.toml`） |
 | `-OutputDir` | `<path>` | 单次覆盖日志输出目录 |
 | `-RunName` | `<string>` | 日志文件名前缀标签（默认：`task`） |
+| `-TimeoutSeconds` | `<int>` | 超时秒数，范围 `0..86400`（默认：`600`；`0` 为不限；超时返回退出码 `124`） |
 
 ### `skills/codex-worker/scripts/run-codex.sh`（Bash）
 
@@ -256,9 +265,10 @@ Windows 与 Unix 封装脚本提供对等的参数接口。
 | `--ephemeral` | flag | 临时会话模式，不在 Codex `sessions/` 中持久化记录（封装脚本仍会在 `OUTPUT_DIR` 写出本次运行产物） |
 | `--worktree` | flag | 在独立 Git worktree 中运行，避免并发写任务互相冲突 |
 | `--model` | `<string>` | 单次覆盖模型（默认读取 `CODEX_WORKER_MODEL` 或 `config.toml`） |
-| `--reasoning-effort` | `<string>` | 单次覆盖推理强度 `model_reasoning_effort` |
+| `--reasoning-effort` | `<string>` | 单次覆盖推理强度 `model_reasoning_effort`（默认读取 `CODEX_WORKER_REASONING_EFFORT` 或 `medium`；传 `""` 继承 `config.toml`） |
 | `--output-dir` | `<path>` | 单次覆盖日志输出目录 |
 | `--run-name` | `<string>` | 日志文件名前缀标签（默认：`task`） |
+| `--timeout-seconds` | `<int>` | 超时秒数，范围 `0..86400`（默认：`600`；`0` 为不限；超时返回退出码 `124`） |
 | `-h`, `--help` | flag | 显示帮助信息并退出 |
 
 ### 运行模式说明

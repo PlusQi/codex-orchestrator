@@ -162,7 +162,15 @@ codex-orchestrator/
 
 Repository: `https://github.com/PlusQi/codex-orchestrator`
 
-### Option 1: Direct Git Clone into Antigravity Plugins
+### Option 1: Antigravity CLI (`agy`) One-Line Install
+
+If you have the Antigravity CLI (`agy`) installed:
+
+```bash
+agy plugin install https://github.com/PlusQi/codex-orchestrator
+```
+
+### Option 2: Direct Git Clone into Antigravity Plugins
 
 Because the repository root is a valid Antigravity plugin, you can clone directly into your Antigravity plugins directory:
 
@@ -176,7 +184,7 @@ git clone https://github.com/PlusQi/codex-orchestrator ~/.gemini/config/plugins/
 git clone https://github.com/PlusQi/codex-orchestrator "$env:USERPROFILE\.gemini\config\plugins\codex-orchestrator"
 ```
 
-### Option 2: Clone Anywhere and Run the Installer Script
+### Option 3: Clone Anywhere and Run the Installer Script
 
 Clone the repository anywhere on disk and use the included installer scripts (which support copying, linking, custom target directories, and overwriting existing installs):
 
@@ -215,7 +223,7 @@ The wrapper scripts require zero hardcoded configuration out of the box and resp
 | Environment Variable | Default | Description |
 | :--- | :--- | :--- |
 | `CODEX_WORKER_MODEL` | *(empty)* | Default model slug passed to `codex exec -m`. When empty or unset, falls back to your `~/.codex/config.toml` default model. |
-| `CODEX_WORKER_REASONING_EFFORT` | *(empty)* | Default `model_reasoning_effort` value (e.g., `low`, `medium`, `high`). When empty, uses Codex CLI's configured default. |
+| `CODEX_WORKER_REASONING_EFFORT` | `medium` | Default `model_reasoning_effort` value (e.g., `low`, `medium`, `high`). Pass `-ReasoningEffort ""` / `--reasoning-effort ""` to omit the override and inherit `~/.codex/config.toml`. |
 | `CODEX_WORKER_OUTPUT_DIR` | `<OS temp>/codex-worker-runs` | Directory where isolated `.prompt.md`, `.jsonl`, `.stderr.log`, and `.summary.md` artifacts are stored. |
 
 Explicit CLI flags (`-Model` / `--model`, `-ReasoningEffort` / `--reasoning-effort`, `-OutputDir` / `--output-dir`) always take precedence over environment variables.
@@ -239,9 +247,10 @@ Both wrapper scripts provide matching capabilities for Windows and Unix environm
 | `-Ephemeral` | switch | Run without persisting the session under Codex `sessions/` (wrapper still writes run artifacts to `OutputDir`) |
 | `-Worktree` | switch | Run inside an isolated Git worktree for parallel write tasks |
 | `-Model` | `<string>` | Override model slug (defaults to `CODEX_WORKER_MODEL` or `config.toml`) |
-| `-ReasoningEffort` | `<string>` | Override `model_reasoning_effort` |
+| `-ReasoningEffort` | `<string>` | Override `model_reasoning_effort` (defaults to `CODEX_WORKER_REASONING_EFFORT` or `medium`; pass `""` to inherit `config.toml`) |
 | `-OutputDir` | `<path>` | Override run log output directory |
 | `-RunName` | `<string>` | Label prefix for generated log filenames (default: `task`) |
+| `-TimeoutSeconds` | `<int>` | Timeout in seconds, `0..86400` (default: `600`; `0` disables; exits `124` on timeout) |
 
 ### `skills/codex-worker/scripts/run-codex.sh` (Bash)
 
@@ -256,9 +265,10 @@ Both wrapper scripts provide matching capabilities for Windows and Unix environm
 | `--ephemeral` | flag | Run without persisting the session under Codex `sessions/` (wrapper still writes run artifacts to `OUTPUT_DIR`) |
 | `--worktree` | flag | Run inside an isolated Git worktree for parallel write tasks |
 | `--model` | `<string>` | Override model slug (defaults to `CODEX_WORKER_MODEL` or `config.toml`) |
-| `--reasoning-effort` | `<string>` | Override `model_reasoning_effort` |
+| `--reasoning-effort` | `<string>` | Override `model_reasoning_effort` (defaults to `CODEX_WORKER_REASONING_EFFORT` or `medium`; pass `""` to inherit `config.toml`) |
 | `--output-dir` | `<path>` | Override run log output directory |
 | `--run-name` | `<string>` | Label prefix for generated log filenames (default: `task`) |
+| `--timeout-seconds` | `<int>` | Timeout in seconds, `0..86400` (default: `600`; `0` disables; exits `124` on timeout) |
 | `-h`, `--help` | flag | Display usage help and exit |
 
 ### Run Modes Explained

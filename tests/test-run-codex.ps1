@@ -15,6 +15,7 @@ $OutputEncoding = $utf8NoBom
 
 $repoRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $PSScriptRoot)).Path
 $runCodexPs1 = Join-Path $repoRoot "skills\codex-worker\scripts\run-codex.ps1"
+$runCodexSh = Join-Path $repoRoot "skills\codex-worker\scripts\run-codex.sh"
 $installPs1 = Join-Path $repoRoot "scripts\install.ps1"
 
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("codex-orch-test-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
@@ -93,6 +94,31 @@ function Reset-MockEnv {
     $env:MOCK_CODEX_EXIT_CODE = "0"
     $env:MOCK_CODEX_SLEEP_SECONDS = ""
     Remove-Item -LiteralPath $env:MOCK_CODEX_LOG_ARGS, $env:MOCK_CODEX_LOG_STDIN -Force -ErrorAction SilentlyContinue
+}
+
+function Find-BashExecutable {
+    $bashExe = $null
+    if ($IsWindows) {
+        $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
+        if ($gitCmd) {
+            $gitRoot = Split-Path -Parent (Split-Path -Parent $gitCmd.Source)
+            $candidate = Join-Path $gitRoot "bin\bash.exe"
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+                $bashExe = $candidate
+            }
+        }
+    }
+    if (-not $bashExe) {
+        $bashCmd = Get-Command "bash" -ErrorAction SilentlyContinue
+        if ($bashCmd) {
+            # Verify bash is functional (guards against unconfigured WSL shim on Windows)
+            & $bashCmd.Source -c "exit 0" *> $null
+            if ($LASTEXITCODE -eq 0) {
+                $bashExe = $bashCmd.Source
+            }
+        }
+    }
+    return $bashExe
 }
 
 function Invoke-RunCodex {
@@ -420,27 +446,7 @@ exit $code
         }
 
         # Discover bash cleanly without hardcoded paths
-        $bashExe = $null
-        if ($IsWindows) {
-            $gitCmd = Get-Command "git" -ErrorAction SilentlyContinue
-            if ($gitCmd) {
-                $gitRoot = Split-Path -Parent (Split-Path -Parent $gitCmd.Source)
-                $candidate = Join-Path $gitRoot "bin\bash.exe"
-                if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-                    $bashExe = $candidate
-                }
-            }
-        }
-        if (-not $bashExe) {
-            $bashCmd = Get-Command "bash" -ErrorAction SilentlyContinue
-            if ($bashCmd) {
-                # Verify bash is functional (guards against unconfigured WSL shim on Windows)
-                & $bashCmd.Source -c "exit 0" *> $null
-                if ($LASTEXITCODE -eq 0) {
-                    $bashExe = $bashCmd.Source
-                }
-            }
-        }
+        $bashExe = Find-BashExecutable
 
         if ($bashExe) {
             foreach ($f in $shFiles) {
@@ -451,6 +457,122 @@ exit $code
         else {
             $script:SkippedNotes.Add("bash -n syntax check skipped (no functional bash executable found)")
             Write-Host "[SKIP] bash -n syntax check (no functional bash found)"
+        }
+    }
+
+    # (h) run-codex.sh parity: default medium effort, empty effort inherit, BSD-safe trim, --timeout-seconds 124
+    Run-TestCase "(h) run-codex.sh parity (defaults, empty effort inherit, BSD-safe trim, --timeout-seconds 124)" {
+        $bashExe = Find-BashExecutable
+        if (-not $bashExe) {
+            $script:SkippedNotes.Add("run-codex.sh parity test skipped (no functional bash executable found)")
+            Write-Host "[SKIP] run-codex.sh parity test (no functional bash found)"
+            return
+        }
+
+        $mockShBinDir = Join-Path $tempRoot "mock-sh-bin"
+        [void](New-Item -ItemType Directory -Path $mockShBinDir -Force)
+        $mockShCodex = Join-Path $mockShBinDir "codex"
+        $mockShContent = @'
+#!/usr/bin/env bash
+set -euo pipefail
+out_path=""
+prev=""
+if [[ -n "${MOCK_SH_ARGS_FILE:-}" ]]; then
+    : > "$MOCK_SH_ARGS_FILE"
+fi
+for arg in "$@"; do
+    if [[ -n "${MOCK_SH_ARGS_FILE:-}" ]]; then
+        printf '%s\n' "$arg" >> "$MOCK_SH_ARGS_FILE"
+    fi
+    if [[ "$prev" == "-o" ]]; then
+        out_path="$arg"
+    fi
+    prev="$arg"
+done
+# Drain stdin
+cat >/dev/null || true
+if [[ -n "$out_path" && -n "${MOCK_SH_SUMMARY+x}" ]]; then
+    printf '%s' "$MOCK_SH_SUMMARY" > "$out_path"
+fi
+if [[ -n "${MOCK_SH_SLEEP:-}" ]]; then
+    sleep "$MOCK_SH_SLEEP"
+fi
+if [[ -n "${MOCK_SH_JSONL:-}" ]]; then
+    printf '%s\n' "$MOCK_SH_JSONL"
+fi
+exit "${MOCK_SH_EXIT:-0}"
+'@ -replace "`r`n", "`n"
+        [System.IO.File]::WriteAllText($mockShCodex, $mockShContent, $utf8NoBom)
+        & $bashExe -c 'chmod +x "$1"' -- $mockShCodex
+        Assert-Equal 0 $LASTEXITCODE "chmod +x mock bash codex"
+
+        $shArgsFile = Join-Path $mockStateDir "sh-last-args.txt"
+        $savedMockVars = @{}
+        foreach ($v in @("MOCK_SH_ARGS_FILE", "MOCK_SH_SUMMARY", "MOCK_SH_SLEEP", "MOCK_SH_JSONL", "MOCK_SH_EXIT")) {
+            $savedMockVars[$v] = [Environment]::GetEnvironmentVariable($v)
+        }
+
+        function Invoke-RunCodexSh {
+            param([string[]]$ShArgs)
+            $runner = 'mbin="$1"; script="$2"; shift 2; if command -v cygpath >/dev/null 2>&1; then mbin="$(cygpath -u "$mbin")"; fi; export PATH="${mbin}:${PATH}"; exec bash "$script" "$@"'
+            $out = & $bashExe -c $runner -- $mockShBinDir $runCodexSh @ShArgs 2>&1
+            $code = $LASTEXITCODE
+            return [PSCustomObject]@{
+                ExitCode = $code
+                Output   = ($out | Out-String)
+            }
+        }
+
+        try {
+            Remove-Item Env:CODEX_WORKER_MODEL -ErrorAction SilentlyContinue
+            Remove-Item Env:CODEX_WORKER_REASONING_EFFORT -ErrorAction SilentlyContinue
+            $env:CODEX_WORKER_OUTPUT_DIR = $outBaseDir
+            $env:MOCK_SH_ARGS_FILE = $shArgsFile
+            $env:MOCK_SH_JSONL = '{"type":"thread.started","thread_id":"22222222-3333-4444-5555-666666666666"}'
+            $env:MOCK_SH_EXIT = "0"
+            $env:MOCK_SH_SLEEP = ""
+
+            # 1) Default reasoning_effort=medium, timeout_seconds=600, BSD-safe trim (no sed error, preserves indentation)
+            $env:MOCK_SH_SUMMARY = "`n   Line one`n  indented line   `n"
+            $res1 = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Bash parity default", "--run-name", "sh_h1")
+            Assert-Equal 0 $res1.ExitCode "run-codex.sh default exit code"
+            $args1 = [System.IO.File]::ReadAllText($shArgsFile, $utf8NoBom)
+            Assert-Contains $args1 'model_reasoning_effort="medium"' "run-codex.sh defaults reasoning effort to medium"
+            Assert-Contains $res1.Output "reasoning_effort: medium" "run-codex.sh prints reasoning_effort: medium"
+            Assert-Contains $res1.Output "timeout_seconds: 600" "run-codex.sh prints timeout_seconds: 600"
+            Assert-Contains $res1.Output "session_id: 22222222-3333-4444-5555-666666666666" "run-codex.sh extracts session_id"
+            Assert-Contains $res1.Output "Line one" "run-codex.sh trims leading whitespace"
+            Assert-NotContains $res1.Output "sed:" "run-codex.sh emits no sed error"
+
+            # 2) Explicit empty --reasoning-effort "" omits model_reasoning_effort (inherits config.toml)
+            $env:MOCK_SH_SUMMARY = "Empty effort summary."
+            $res2 = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Inherit config effort", "--reasoning-effort", "", "--run-name", "sh_h2")
+            Assert-Equal 0 $res2.ExitCode "run-codex.sh empty effort exit code"
+            $args2 = [System.IO.File]::ReadAllText($shArgsFile, $utf8NoBom)
+            Assert-NotContains $args2 "model_reasoning_effort" "run-codex.sh omits model_reasoning_effort when empty"
+            Assert-NotContains $res2.Output "reasoning_effort:" "run-codex.sh omits reasoning_effort output when empty"
+
+            # 3) --timeout-seconds 2 kills slow process with exit code 124 and returns promptly
+            $env:MOCK_SH_SUMMARY = ""
+            $env:MOCK_SH_SLEEP = "10"
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $res3 = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Slow bash task", "--timeout-seconds", "2", "--run-name", "sh_h3")
+            $sw.Stop()
+            Assert-Equal 124 $res3.ExitCode "run-codex.sh timeout returns exit code 124"
+            Assert-Contains $res3.Output "timeout_seconds: 2" "run-codex.sh prints timeout_seconds: 2"
+            Assert-Contains $res3.Output "timed_out: true" "run-codex.sh prints timed_out: true"
+            Assert-Contains $res3.Output "=== TIMEOUT ===" "run-codex.sh prints TIMEOUT section"
+            Assert-True ($sw.Elapsed.TotalSeconds -lt 8) "run-codex.sh timeout returned promptly (elapsed=$([math]::Round($sw.Elapsed.TotalSeconds, 2))s)"
+        }
+        finally {
+            foreach ($k in $savedMockVars.Keys) {
+                if ($null -eq $savedMockVars[$k]) {
+                    Remove-Item "Env:$k" -ErrorAction SilentlyContinue
+                }
+                else {
+                    Set-Item "Env:$k" $savedMockVars[$k]
+                }
+            }
         }
     }
 }

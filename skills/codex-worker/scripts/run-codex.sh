@@ -12,9 +12,10 @@ RESUME_SESSION_ID=""
 EPHEMERAL=0
 WORKTREE=0
 MODEL="${CODEX_WORKER_MODEL:-}"
-REASONING_EFFORT="${CODEX_WORKER_REASONING_EFFORT:-}"
+REASONING_EFFORT="${CODEX_WORKER_REASONING_EFFORT:-medium}"
 OUTPUT_DIR="${CODEX_WORKER_OUTPUT_DIR:-${TMPDIR:-/tmp}/codex-worker-runs}"
 RUN_NAME="task"
+TIMEOUT_SECONDS=600
 
 usage() {
     cat <<'EOF'
@@ -32,9 +33,10 @@ Options:
   --ephemeral                Pass --ephemeral to codex
   --worktree                 Pass --worktree to codex
   --model <slug>             Model override (default: $CODEX_WORKER_MODEL or config.toml)
-  --reasoning-effort <level> Reasoning effort override (default: $CODEX_WORKER_REASONING_EFFORT)
+  --reasoning-effort <level> Reasoning effort override (default: $CODEX_WORKER_REASONING_EFFORT or medium; pass "" to inherit config.toml)
   --output-dir <dir>         Directory for run logs (default: $CODEX_WORKER_OUTPUT_DIR or $TMPDIR/codex-worker-runs)
   --run-name <name>          Run name prefix (default: task)
+  --timeout-seconds <sec>    Timeout in seconds, 0..86400 (default: 600; 0 disables)
   -h, --help                 Show this help message
 EOF
 }
@@ -114,6 +116,11 @@ while [[ $# -gt 0 ]]; do
             RUN_NAME="$2"
             shift 2
             ;;
+        --timeout-seconds)
+            require_arg "$@"
+            TIMEOUT_SECONDS="$2"
+            shift 2
+            ;;
         -h|--help)
             usage
             exit 0
@@ -133,6 +140,10 @@ case "$MODE" in
     code|computer-use) ;;
     *) die "Invalid --mode value: $MODE (expected code or computer-use)" ;;
 esac
+
+if [[ ! "$TIMEOUT_SECONDS" =~ ^[0-9]+$ ]] || (( TIMEOUT_SECONDS < 0 || TIMEOUT_SECONDS > 86400 )); then
+    die "Invalid --timeout-seconds value: $TIMEOUT_SECONDS (expected integer in 0..86400)"
+fi
 
 # 1. Validate WorkDir and task input
 if [[ ! -d "$WORK_DIR" ]]; then
@@ -226,14 +237,70 @@ if [[ -n "${RESUME_SESSION_ID// /}" ]]; then
 fi
 CODEX_ARGS+=("-")
 
-# 4. Run Codex child process with UTF-8 stdin and separate log capture
+# 4. Run Codex child process with UTF-8 stdin, timeout watchdog, and separate log capture
+kill_process_tree() {
+    local target_pid="$1"
+    local sig="${2:-TERM}"
+    local child_pids=""
+    if command -v pgrep >/dev/null 2>&1; then
+        child_pids="$(pgrep -P "$target_pid" 2>/dev/null || true)"
+    elif command -v ps >/dev/null 2>&1; then
+        child_pids="$(ps -eo pid=,ppid= 2>/dev/null | awk -v p="$target_pid" '$2 == p { print $1 }' || true)"
+    fi
+    local cpid
+    for cpid in $child_pids; do
+        kill_process_tree "$cpid" "$sig"
+    done
+    kill "-$sig" "$target_pid" 2>/dev/null || true
+}
+
+TIMED_OUT=0
+TIMEOUT_MARKER="${RESOLVED_OUTPUT_DIR}/${PREFIX}.timedout"
+rm -f "$TIMEOUT_MARKER"
+
 set +e
 (
     cd "$RESOLVED_WORK_DIR"
-    "$CODEX_BIN" "${CODEX_ARGS[@]}" < "$PROMPT_FILE" > "$JSONL_FILE" 2> "$STDERR_FILE"
-)
+    exec "$CODEX_BIN" "${CODEX_ARGS[@]}" < "$PROMPT_FILE" > "$JSONL_FILE" 2> "$STDERR_FILE"
+) &
+CODEX_PID=$!
+
+WATCHDOG_PID=""
+if [[ "$TIMEOUT_SECONDS" -gt 0 ]]; then
+    (
+        SLEEP_PID=""
+        trap 'if [[ -n "$SLEEP_PID" ]]; then kill "$SLEEP_PID" 2>/dev/null || true; fi; exit 0' TERM INT
+        sleep "$TIMEOUT_SECONDS" &
+        SLEEP_PID=$!
+        wait "$SLEEP_PID" 2>/dev/null || exit 0
+        if kill -0 "$CODEX_PID" 2>/dev/null; then
+            printf '1\n' > "$TIMEOUT_MARKER"
+            kill_process_tree "$CODEX_PID" TERM
+            sleep 2 &
+            SLEEP_PID=$!
+            wait "$SLEEP_PID" 2>/dev/null || true
+            if kill -0 "$CODEX_PID" 2>/dev/null; then
+                kill_process_tree "$CODEX_PID" KILL
+            fi
+        fi
+    ) </dev/null >/dev/null 2>&1 &
+    WATCHDOG_PID=$!
+fi
+
+wait "$CODEX_PID"
 EXIT_CODE=$?
+
+if [[ -n "$WATCHDOG_PID" ]]; then
+    kill "$WATCHDOG_PID" 2>/dev/null || true
+    wait "$WATCHDOG_PID" 2>/dev/null || true
+fi
 set -e
+
+if [[ -f "$TIMEOUT_MARKER" ]]; then
+    TIMED_OUT=1
+    EXIT_CODE=124
+    rm -f "$TIMEOUT_MARKER"
+fi
 
 has_python3() {
     command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1
@@ -347,6 +414,10 @@ printf 'model: %s\n' "$EFFECTIVE_MODEL"
 if [[ -n "${REASONING_EFFORT// /}" ]]; then
     printf 'reasoning_effort: %s\n' "$REASONING_EFFORT"
 fi
+printf 'timeout_seconds: %s\n' "$TIMEOUT_SECONDS"
+if [[ "$TIMED_OUT" -eq 1 ]]; then
+    printf 'timed_out: true\n'
+fi
 printf 'sandbox: %s\n' "$SANDBOX"
 printf 'work_dir: %s\n' "$RESOLVED_WORK_DIR"
 printf 'codex_home: %s\n' "$EFFECTIVE_CODEX_HOME"
@@ -359,8 +430,7 @@ printf '%s\n' "=== SUMMARY ==="
 
 HAS_SUMMARY=0
 if [[ -f "$SUMMARY_FILE" ]]; then
-    SUMMARY_TRIMMED="$(sed -e :a -e '/^[[:space:]]*$/{$d;N;ba' -e '}' "$SUMMARY_FILE" | sed -E ':start;/^[[:space:]]*$/{ $d; N; b start; }' || true)"
-    # Normalize leading/trailing whitespace cleanly
+    # Normalize leading/trailing whitespace cleanly (BSD/macOS sed-safe)
     if has_python3; then
         SUMMARY_TRIMMED="$(python3 - "$SUMMARY_FILE" <<'PY'
 import sys
@@ -377,13 +447,16 @@ PY
                 while (start <= NR && lines[start] ~ /^[[:space:]]*$/) start++
                 end = NR
                 while (end >= start && lines[end] ~ /^[[:space:]]*$/) end--
+                if (start <= end) {
+                    sub(/^[[:space:]]+/, "", lines[start])
+                    sub(/[[:space:]]+$/, "", lines[end])
+                }
                 for (i = start; i <= end; i++) {
                     if (i > start) printf "\n"
                     printf "%s", lines[i]
                 }
             }
         ' "$SUMMARY_FILE")"
-        SUMMARY_TRIMMED="$(printf '%s' "$SUMMARY_TRIMMED" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
     fi
 
     if [[ -n "${SUMMARY_TRIMMED//[$' \t\r\n']/}" ]]; then
@@ -407,6 +480,25 @@ fi
 
 if [[ "$HAS_SUMMARY" -eq 0 ]]; then
     printf '%s\n' "(empty summary file)"
+fi
+
+if [[ "$TIMED_OUT" -eq 1 ]]; then
+    printf '\n'
+    printf '%s\n' "=== TIMEOUT ==="
+    printf 'Execution exceeded %s seconds; the Codex process tree was terminated (exit_code: 124).\n' "$TIMEOUT_SECONDS"
+    printf "Partial edits may already exist in %s. Inspect 'git status --short' / 'git diff --stat' before retrying or continuing with a scoped brief.\n" "$RESOLVED_WORK_DIR"
+    if command -v git >/dev/null 2>&1; then
+        INSIDE_GIT="$(git -C "$RESOLVED_WORK_DIR" rev-parse --is-inside-work-tree 2>/dev/null || true)"
+        if [[ "$INSIDE_GIT" == "true" ]]; then
+            GIT_CHANGES="$(git -C "$RESOLVED_WORK_DIR" status --short 2>/dev/null || true)"
+            if [[ -n "$GIT_CHANGES" ]]; then
+                printf '%s\n' "--- Detected partial git changes (up to 30 lines) ---"
+                printf '%s\n' "$GIT_CHANGES" | head -n 30
+            else
+                printf '%s\n' "(no uncommitted git changes detected)"
+            fi
+        fi
+    fi
 fi
 
 if [[ "$EXIT_CODE" -ne 0 || "$HAS_SUMMARY" -eq 0 ]]; then
