@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" height="20" /></a>
-  <img src="https://img.shields.io/badge/version-0.1.0-10b981?style=flat" alt="Version 0.1.0" height="20" />
+  <img src="https://img.shields.io/badge/version-0.1.1-10b981?style=flat" alt="Version 0.1.1" height="20" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat" alt="Platform" height="20" />
   <img src="https://img.shields.io/badge/shell-pwsh%20%7C%20bash-0ea5e9?style=flat" alt="Shell" height="20" />
 </p>
@@ -246,8 +246,9 @@ Both wrapper scripts provide matching capabilities for Windows and Unix environm
 | `-ResumeSessionId` | `<uuid>` \| `last` | Resume an existing Codex session for follow-up or rework |
 | `-Ephemeral` | switch | Run without persisting the session under Codex `sessions/` (wrapper still writes run artifacts to `OutputDir`) |
 | `-Worktree` | switch | Run inside an isolated Git worktree for parallel write tasks |
+| `-ReadMemories` | switch | Allow reading saved memories on fresh `exec` (default: disabled via `--no-read-memories`; omitted on `resume`) |
 | `-Model` | `<string>` | Override model slug (defaults to `CODEX_WORKER_MODEL` or `config.toml`) |
-| `-ReasoningEffort` | `<string>` | Override `model_reasoning_effort` (defaults to `CODEX_WORKER_REASONING_EFFORT` or `medium`; pass `""` to inherit `config.toml`) |
+| `-ReasoningEffort` | `<string>` | Override reasoning effort via `--effort` (defaults to `CODEX_WORKER_REASONING_EFFORT` or `medium`; pass `""` to inherit `config.toml`) |
 | `-OutputDir` | `<path>` | Override run log output directory |
 | `-RunName` | `<string>` | Label prefix for generated log filenames (default: `task`) |
 | `-TimeoutSeconds` | `<int>` | Timeout in seconds, `0..86400` (default: `600`; `0` disables; exits `124` on timeout) |
@@ -264,8 +265,9 @@ Both wrapper scripts provide matching capabilities for Windows and Unix environm
 | `--resume` | `<uuid>` \| `last` | Resume an existing Codex session for follow-up or rework |
 | `--ephemeral` | flag | Run without persisting the session under Codex `sessions/` (wrapper still writes run artifacts to `OUTPUT_DIR`) |
 | `--worktree` | flag | Run inside an isolated Git worktree for parallel write tasks |
+| `--read-memories` | flag | Allow reading saved memories on fresh `exec` (default: disabled via `--no-read-memories`; omitted on `resume`) |
 | `--model` | `<string>` | Override model slug (defaults to `CODEX_WORKER_MODEL` or `config.toml`) |
-| `--reasoning-effort` | `<string>` | Override `model_reasoning_effort` (defaults to `CODEX_WORKER_REASONING_EFFORT` or `medium`; pass `""` to inherit `config.toml`) |
+| `--reasoning-effort` | `<string>` | Override reasoning effort via `--effort` (defaults to `CODEX_WORKER_REASONING_EFFORT` or `medium`; pass `""` to inherit `config.toml`) |
 | `--output-dir` | `<path>` | Override run log output directory |
 | `--run-name` | `<string>` | Label prefix for generated log filenames (default: `task`) |
 | `--timeout-seconds` | `<int>` | Timeout in seconds, `0..86400` (default: `600`; `0` disables; exits `124` on timeout) |
@@ -363,6 +365,7 @@ If you proxy Codex CLI requests through a local **Magpie** gateway, route groups
 - **`Codex CLI ('codex') not found in PATH`**: Verify `codex --version` works in a fresh terminal and that Node/npm global bin or the native binary directory is on `PATH`.
 - **Authentication or API connection errors**: Run `codex login` (or verify your `~/.codex/config.toml` provider and endpoint are reachable). If a local proxy/gateway is configured in `config.toml`, ensure it is running before dispatching tasks.
 - **`computer-use` mode fails with `node_repl` / pipe timeout**: Make sure **Codex Desktop App** is open and running in the background on Windows before using `-Mode computer-use`.
+- **Windows elevated sandbox errors (`CreateProcessWithLogonW failed: 267` or Git config permission errors)**: On Windows in `-Mode code`, `run-codex.ps1` automatically injects sandbox-safe Git overrides (`GIT_CONFIG_GLOBAL="NUL"`, `safe.directory="*"`, `core.quotepath="false"`, `core.excludesFile=""`), adds a forward-slash `workdir` runtime note on fresh sessions, streams `.jsonl`/`.stderr.log` in real time, and reports `267` hit counts in diagnostics. If `267` still occurs, verify the target directory exists and use forward slashes in paths passed to the brief.
 - **Non-zero exit code or `(empty summary file)`**: Inspect the `stderr_log` and `jsonl_log` paths printed in the `=== CODEX RUN RESULT ===` block (along with the automatic `=== DIAGNOSTICS ===` tail output).
 - **Garbled non-ASCII characters in prompts**: Always pass multi-line or non-ASCII briefs via `-TaskFile` / `--task-file` saved as UTF-8; the wrapper scripts enforce UTF-8 (no BOM) across stdin/stdout/stderr.
 - **Antigravity stops delegating to Codex on later turns after enabling or invoking `/codex-worker`**: Invoking `/codex-worker` for a single task without declaring session mode reverts to default-off on the next turn, and in longer chats the model can occasionally drift back to built-in read/edit tools. Start with an explicit session-enable phrase (e.g., `enable Codex mode` / `/codex-worker enable Codex mode`), and if drift happens, follow up with `delegate this to Codex` / `resume the last Codex session_id` or re-invoke `/codex-worker` (see "Practical Tip: Manual Skill Invocation & Multi-Turn Stickiness" above).

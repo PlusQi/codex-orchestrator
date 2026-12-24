@@ -4,7 +4,7 @@
 
 <p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0" height="20" /></a>
-  <img src="https://img.shields.io/badge/version-0.1.0-10b981?style=flat" alt="Version 0.1.0" height="20" />
+  <img src="https://img.shields.io/badge/version-0.1.1-10b981?style=flat" alt="Version 0.1.1" height="20" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6366f1?style=flat" alt="Platform" height="20" />
   <img src="https://img.shields.io/badge/shell-pwsh%20%7C%20bash-0ea5e9?style=flat" alt="Shell" height="20" />
 </p>
@@ -246,8 +246,9 @@ Windows 与 Unix 封装脚本提供对等的参数接口。
 | `-ResumeSessionId` | `<uuid>` \| `last` | 恢复指定或最近一次 Codex 会话进行返工或追问 |
 | `-Ephemeral` | switch | 临时会话模式，不在 Codex `sessions/` 中持久化记录（封装脚本仍会在 `OutputDir` 写出本次运行产物） |
 | `-Worktree` | switch | 在独立 Git worktree 中运行，避免并发写任务互相冲突 |
+| `-ReadMemories` | switch | 允许新开 `exec` 会话读取已保存记忆（默认通过 `--no-read-memories` 禁用；`resume` 时不传） |
 | `-Model` | `<string>` | 单次覆盖模型（默认读取 `CODEX_WORKER_MODEL` 或 `config.toml`） |
-| `-ReasoningEffort` | `<string>` | 单次覆盖推理强度 `model_reasoning_effort`（默认读取 `CODEX_WORKER_REASONING_EFFORT` 或 `medium`；传 `""` 继承 `config.toml`） |
+| `-ReasoningEffort` | `<string>` | 通过 `--effort` 单次覆盖推理强度（默认读取 `CODEX_WORKER_REASONING_EFFORT` 或 `medium`；传 `""` 继承 `config.toml`） |
 | `-OutputDir` | `<path>` | 单次覆盖日志输出目录 |
 | `-RunName` | `<string>` | 日志文件名前缀标签（默认：`task`） |
 | `-TimeoutSeconds` | `<int>` | 超时秒数，范围 `0..86400`（默认：`600`；`0` 为不限；超时返回退出码 `124`） |
@@ -264,8 +265,9 @@ Windows 与 Unix 封装脚本提供对等的参数接口。
 | `--resume` | `<uuid>` \| `last` | 恢复指定或最近一次 Codex 会话进行返工或追问 |
 | `--ephemeral` | flag | 临时会话模式，不在 Codex `sessions/` 中持久化记录（封装脚本仍会在 `OUTPUT_DIR` 写出本次运行产物） |
 | `--worktree` | flag | 在独立 Git worktree 中运行，避免并发写任务互相冲突 |
+| `--read-memories` | flag | 允许新开 `exec` 会话读取已保存记忆（默认通过 `--no-read-memories` 禁用；`resume` 时不传） |
 | `--model` | `<string>` | 单次覆盖模型（默认读取 `CODEX_WORKER_MODEL` 或 `config.toml`） |
-| `--reasoning-effort` | `<string>` | 单次覆盖推理强度 `model_reasoning_effort`（默认读取 `CODEX_WORKER_REASONING_EFFORT` 或 `medium`；传 `""` 继承 `config.toml`） |
+| `--reasoning-effort` | `<string>` | 通过 `--effort` 单次覆盖推理强度（默认读取 `CODEX_WORKER_REASONING_EFFORT` 或 `medium`；传 `""` 继承 `config.toml`） |
 | `--output-dir` | `<path>` | 单次覆盖日志输出目录 |
 | `--run-name` | `<string>` | 日志文件名前缀标签（默认：`task`） |
 | `--timeout-seconds` | `<int>` | 超时秒数，范围 `0..86400`（默认：`600`；`0` 为不限；超时返回退出码 `124`） |
@@ -363,6 +365,7 @@ pwsh -NoProfile -File tests/test-run-codex.ps1
 - **`Codex CLI ('codex') not found in PATH`**：请在新终端中确认 `codex --version` 可正常执行，并检查安装目录是否已加入 `PATH`。
 - **认证失败或接口连接异常**：请先运行 `codex login` 或检查 `~/.codex/config.toml` 中的 Provider 与服务地址；若配置了本地代理/网关，请确认对应服务已启动。
 - **`computer-use` 模式报 `node_repl` 或管道超时**：说明 **Codex Desktop App** 未打开或未就绪，请先启动 Codex Desktop App 后重试。
+- **Windows 提权沙盒报错（`CreateProcessWithLogonW failed: 267` 或 Git 配置权限异常）**：Windows 下 `-Mode code` 的 `run-codex.ps1` 已自动注入沙盒安全 Git 环境覆盖（`GIT_CONFIG_GLOBAL="NUL"`、`safe.directory="*"`、`core.quotepath="false"`、`core.excludesFile=""`）、在新会话附加正斜杠 `workdir` 提示、实时流式落盘 `.jsonl`/`.stderr.log`，并在诊断块统计 `267` 命中次数。若仍触发 `267`，请检查目标目录是否存在并在工单中使用正斜杠路径。
 - **返回非 0 退出码或 `(empty summary file)`**：查看输出结果中打印的 `stderr_log` 与 `jsonl_log` 文件路径，以及脚本自动附带的 `=== DIAGNOSTICS ===` 尾部诊断信息。
 - **多行或中文提示词出现乱码**：建议将任务单保存为 UTF-8 文件并通过 `-TaskFile` / `--task-file` 传入；封装脚本已全程强制无 BOM UTF-8 编码。
 - **开启协作或手动调用 `/codex-worker` 后，后续几轮 Antigravity 不太主动继续叫 Codex**：如果手动调用 `/codex-worker` 时只给了单次任务而未声明整场开启，下一轮会回到默认关闭态；即使已开启整场模式，长对话后几轮模型也可能因惯性退回直接读写。建议启动时明确说 `开启 Codex 模式`（或 `/codex-worker 开启 Codex 模式`），遇到漂移时补一句 `继续交给 Codex` / `用上次的 session_id 续传给 Codex`，或再次手动调用 `/codex-worker` 拉起即可（详见上方“实战提示：手动调用 Skill 与多轮会话粘性”）。

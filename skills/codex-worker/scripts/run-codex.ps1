@@ -18,6 +18,7 @@ param(
     [string]$ResumeSessionId,
     [switch]$Ephemeral,
     [switch]$Worktree,
+    [switch]$ReadMemories,
     [string]$Model = $(if ($env:CODEX_WORKER_MODEL) { $env:CODEX_WORKER_MODEL } else { "" }),
     [string]$ReasoningEffort = $(if ($env:CODEX_WORKER_REASONING_EFFORT) { $env:CODEX_WORKER_REASONING_EFFORT } else { "medium" }),
     [string]$OutputDir = $(if ($env:CODEX_WORKER_OUTPUT_DIR) { $env:CODEX_WORKER_OUTPUT_DIR } else { Join-Path ([System.IO.Path]::GetTempPath()) "codex-worker-runs" }),
@@ -135,6 +136,17 @@ if ([string]::IsNullOrWhiteSpace($promptText)) {
     throw "Resolved prompt text is empty."
 }
 
+$isResume = -not [string]::IsNullOrWhiteSpace($ResumeSessionId)
+if ($IsWindows -and (-not $isResume) -and ($Mode -eq "code")) {
+    $forwardWorkDir = $resolvedWorkDir -replace '\\', '/'
+    $runtimeNote = (
+        "`n---`n" +
+        "[Windows Sandbox Runtime Note]`n" +
+        '- The default working directory is already set to `{0}`. When invoking `exec`/shell tools, omit `workdir` or use forward-slash paths only (e.g., `{0}`). Never use unescaped single backslashes `\` in JS string literals (they trigger Windows `CreateProcessWithLogonW failed: 267` / `ERROR_DIRECTORY`).'
+    ) -f $forwardWorkDir
+    $promptText = $promptText.TrimEnd() + "`n" + $runtimeNote
+}
+
 # 2. Prepare run output directory and log files
 if (-not (Test-Path -LiteralPath $OutputDir)) {
     [void](New-Item -ItemType Directory -Path $OutputDir -Force)
@@ -165,7 +177,6 @@ $execInfo = Resolve-CodexExecutable
 $codexArgs = [System.Collections.Generic.List[string]]::new()
 foreach ($a in $execInfo.PrefixArgs) { $codexArgs.Add($a) }
 
-$isResume = -not [string]::IsNullOrWhiteSpace($ResumeSessionId)
 $codexArgs.Add("exec")
 if ($isResume) {
     $codexArgs.Add("resume")
@@ -179,14 +190,35 @@ if ($isResume) {
 if ($Mode -eq "code") {
     $codexArgs.Add("-c")
     $codexArgs.Add("mcp_servers.node_repl.enabled=false")
+    if ($IsWindows) {
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_GLOBAL="NUL"')
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_COUNT="3"')
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_KEY_0="safe.directory"')
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_VALUE_0="*"')
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_KEY_1="core.quotepath"')
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_VALUE_1="false"')
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_KEY_2="core.excludesFile"')
+        $codexArgs.Add("-c")
+        $codexArgs.Add('shell_environment_policy.set.GIT_CONFIG_VALUE_2=""')
+    }
+}
+if ((-not $isResume) -and (-not $ReadMemories)) {
+    $codexArgs.Add("--no-read-memories")
 }
 if (-not [string]::IsNullOrWhiteSpace($Model)) {
     $codexArgs.Add("-m")
     $codexArgs.Add($Model)
 }
 if (-not [string]::IsNullOrWhiteSpace($ReasoningEffort)) {
-    $codexArgs.Add("-c")
-    $codexArgs.Add("model_reasoning_effort=`"$ReasoningEffort`"")
+    $codexArgs.Add("--effort")
+    $codexArgs.Add($ReasoningEffort)
 }
 if (-not $isResume) {
     $codexArgs.Add("-s")
@@ -210,7 +242,29 @@ if ($isResume) {
 }
 $codexArgs.Add("-")
 
-# 4. Run Codex child process with UTF-8 pipes and async stream capture
+# 4. Run Codex child process with UTF-8 pipes and real-time file streaming
+if (-not ("CodexStreamPump" -as [type])) {
+    Add-Type -TypeDefinition @"
+using System.IO;
+using System.Threading.Tasks;
+
+public static class CodexStreamPump {
+    public static Task PumpAsync(Stream source, string destPath) {
+        return Task.Run(() => {
+            using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) {
+                var buf = new byte[4096];
+                int n;
+                while ((n = source.Read(buf, 0, buf.Length)) > 0) {
+                    fs.Write(buf, 0, n);
+                    fs.Flush();
+                }
+            }
+        });
+    }
+}
+"@
+}
+
 $psi = [System.Diagnostics.ProcessStartInfo]::new()
 $psi.FileName = $execInfo.FilePath
 $psi.WorkingDirectory = $resolvedWorkDir
@@ -231,14 +285,16 @@ $proc.StartInfo = $psi
 
 $exitCode = 1
 $timedOut = $false
+$stdoutTask = $null
+$stderrTask = $null
 try {
     if (-not $proc.Start()) {
         throw "Failed to start Codex process: $($psi.FileName)"
     }
 
-    # Read stdout & stderr asynchronously to prevent pipe buffer deadlocks
-    $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
-    $stderrTask = $proc.StandardError.ReadToEndAsync()
+    # Stream stdout & stderr directly to disk in real time (prevents pipe deadlocks & silent 0B logs)
+    $stdoutTask = [CodexStreamPump]::PumpAsync($proc.StandardOutput.BaseStream, $jsonlFile)
+    $stderrTask = [CodexStreamPump]::PumpAsync($proc.StandardError.BaseStream, $stderrFile)
 
     $stdinWriter = [System.IO.StreamWriter]::new($proc.StandardInput.BaseStream, $utf8NoBom)
     $stdinWriter.Write($promptText)
@@ -255,20 +311,17 @@ try {
     }
 
     if ($timedOut) {
-        $stdoutText = if ($stdoutTask.Wait(5000)) { $stdoutTask.Result } else { "" }
-        $stderrText = if ($stderrTask.Wait(5000)) { $stderrTask.Result } else { "" }
+        if ($null -ne $stdoutTask) { try { [void]$stdoutTask.Wait(5000) } catch {} }
+        if ($null -ne $stderrTask) { try { [void]$stderrTask.Wait(5000) } catch {} }
         $exitCode = 124
     }
     else {
         # Parameterless WaitForExit ensures redirected output/error streams flush completely
         $proc.WaitForExit()
-        $stdoutText = $stdoutTask.GetAwaiter().GetResult()
-        $stderrText = $stderrTask.GetAwaiter().GetResult()
+        if ($null -ne $stdoutTask) { try { [void]$stdoutTask.Wait(10000) } catch {} }
+        if ($null -ne $stderrTask) { try { [void]$stderrTask.Wait(10000) } catch {} }
         $exitCode = $proc.ExitCode
     }
-
-    [System.IO.File]::WriteAllText($jsonlFile, $(if ($null -eq $stdoutText) { "" } else { $stdoutText }), $utf8NoBom)
-    [System.IO.File]::WriteAllText($stderrFile, $(if ($null -eq $stderrText) { "" } else { $stderrText }), $utf8NoBom)
 }
 finally {
     $proc.Dispose()
@@ -350,16 +403,30 @@ if ($timedOut) {
 if (($exitCode -ne 0) -or (-not $hasSummary)) {
     Write-Output ""
     Write-Output "=== DIAGNOSTICS (failure or empty summary) ==="
+    $count267 = 0
+    $agentMessages = [System.Collections.Generic.List[string]]::new()
     if (Test-Path -LiteralPath $jsonlFile) {
         $errorEvents = [System.Collections.Generic.List[string]]::new()
         foreach ($line in [System.IO.File]::ReadLines($jsonlFile, $utf8NoBom)) {
             if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            if ($line -match 'CreateProcessWithLogonW failed: 267') { $count267++ }
             $ev = $line | ConvertFrom-Json -ErrorAction SilentlyContinue
             if ($null -ne $ev) {
                 $typeProp = $ev.PSObject.Properties["type"]
                 $evType = if ($null -ne $typeProp) { [string]$typeProp.Value } else { "" }
                 if ($evType -in @("error", "turn.failed", "response.failed")) {
                     $errorEvents.Add($line)
+                }
+                elseif ($evType -eq "item.completed" -and $null -ne $ev.PSObject.Properties["item"] -and $null -ne $ev.item) {
+                    $itemTypeProp = $ev.item.PSObject.Properties["type"]
+                    $itemTextProp = $ev.item.PSObject.Properties["text"]
+                    if ($null -ne $itemTypeProp -and [string]$itemTypeProp.Value -eq "agent_message" -and $null -ne $itemTextProp) {
+                        $msg = ([string]$itemTextProp.Value).Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($msg)) {
+                            if ($msg.Length -gt 500) { $msg = $msg.Substring(0, 500) + "..." }
+                            $agentMessages.Add($msg)
+                        }
+                    }
                 }
             }
         }
@@ -371,10 +438,23 @@ if (($exitCode -ne 0) -or (-not $hasSummary)) {
 
     if (Test-Path -LiteralPath $stderrFile) {
         $stderrLines = [System.IO.File]::ReadAllLines($stderrFile, $utf8NoBom)
+        foreach ($sl in $stderrLines) {
+            if ($sl -match 'CreateProcessWithLogonW failed: 267') { $count267++ }
+        }
         if ($stderrLines.Count -gt 0) {
             Write-Output "--- Stderr (last 30 lines) ---"
             $stderrLines | Select-Object -Last 30 | ForEach-Object { Write-Output $_ }
         }
+    }
+
+    if ($count267 -gt 0) {
+        Write-Output "--- Windows Sandbox Error 267 Detected ($count267 hits) ---"
+        Write-Output "Hint: Detected CreateProcessWithLogonW failed: 267 (ERROR_DIRECTORY). Usually caused by an unescaped single backslash path in the JS exec tool's workdir or an invalid target directory; omit workdir or use forward-slash paths."
+    }
+
+    if ($agentMessages.Count -gt 0) {
+        Write-Output "--- Last Agent Commentary (up to 2) ---"
+        $agentMessages | Select-Object -Last 2 | ForEach-Object { Write-Output $_ }
     }
 }
 

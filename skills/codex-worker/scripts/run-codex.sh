@@ -11,6 +11,7 @@ MODE="code"
 RESUME_SESSION_ID=""
 EPHEMERAL=0
 WORKTREE=0
+READ_MEMORIES=0
 MODEL="${CODEX_WORKER_MODEL:-}"
 REASONING_EFFORT="${CODEX_WORKER_REASONING_EFFORT:-medium}"
 OUTPUT_DIR="${CODEX_WORKER_OUTPUT_DIR:-${TMPDIR:-/tmp}/codex-worker-runs}"
@@ -32,6 +33,7 @@ Options:
   --resume <id|last>         Resume existing session UUID or "last"
   --ephemeral                Pass --ephemeral to codex
   --worktree                 Pass --worktree to codex
+  --read-memories            Allow reading saved memories on fresh exec (default: disabled via --no-read-memories)
   --model <slug>             Model override (default: $CODEX_WORKER_MODEL or config.toml)
   --reasoning-effort <level> Reasoning effort override (default: $CODEX_WORKER_REASONING_EFFORT or medium; pass "" to inherit config.toml)
   --output-dir <dir>         Directory for run logs (default: $CODEX_WORKER_OUTPUT_DIR or $TMPDIR/codex-worker-runs)
@@ -90,6 +92,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --worktree)
             WORKTREE=1
+            shift
+            ;;
+        --read-memories)
+            READ_MEMORIES=1
             shift
             ;;
         --model)
@@ -212,11 +218,14 @@ fi
 if [[ "$MODE" == "code" ]]; then
     CODEX_ARGS+=("-c" "mcp_servers.node_repl.enabled=false")
 fi
+if [[ -z "${RESUME_SESSION_ID// /}" && "$READ_MEMORIES" -eq 0 ]]; then
+    CODEX_ARGS+=("--no-read-memories")
+fi
 if [[ -n "${MODEL// /}" ]]; then
     CODEX_ARGS+=("-m" "$MODEL")
 fi
 if [[ -n "${REASONING_EFFORT// /}" ]]; then
-    CODEX_ARGS+=("-c" "model_reasoning_effort=\"${REASONING_EFFORT}\"")
+    CODEX_ARGS+=("--effort" "$REASONING_EFFORT")
 fi
 if [[ -z "${RESUME_SESSION_ID// /}" ]]; then
     CODEX_ARGS+=("-s" "$SANDBOX" "-C" "$RESOLVED_WORK_DIR")
@@ -400,6 +409,89 @@ PY
     fi
 }
 
+extract_agent_messages() {
+    local jsonl_path="$1"
+    if [[ ! -f "$jsonl_path" ]]; then
+        return 0
+    fi
+    if command -v jq >/dev/null 2>&1; then
+        jq -R -r '
+            select(length > 0)
+            | (try fromjson catch null) as $obj
+            | select($obj != null and $obj.type == "item.completed" and ($obj.item.type? == "agent_message") and (($obj.item.text? // "") | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; "") | length > 0))
+            | ($obj.item.text | tostring | gsub("^[[:space:]]+|[[:space:]]+$"; ""))
+            | if length > 500 then .[0:500] + "..." else . end
+        ' "$jsonl_path" 2>/dev/null | tail -n 2 || true
+    elif has_python3; then
+        python3 - "$jsonl_path" <<'PY' 2>/dev/null || true
+import json, sys
+msgs = []
+with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
+    for line in f:
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") != "item.completed":
+            continue
+        item = obj.get("item")
+        if not isinstance(item, dict) or item.get("type") != "agent_message":
+            continue
+        text = item.get("text")
+        if not isinstance(text, str):
+            continue
+        msg = text.strip()
+        if not msg:
+            continue
+        if len(msg) > 500:
+            msg = msg[:500] + "..."
+        msgs.append(msg)
+for m in msgs[-2:]:
+    print(m)
+PY
+    else
+        awk '
+            /"type"[[:space:]]*:[[:space:]]*"item\.completed"/ && /"type"[[:space:]]*:[[:space:]]*"agent_message"/ {
+                line = $0
+                pos = index(line, "\"text\"")
+                if (pos == 0) next
+                s = substr(line, pos + 6)
+                sub(/^[[:space:]]*:[[:space:]]*"/, "", s)
+                out = ""
+                esc = 0
+                for (i = 1; i <= length(s); i++) {
+                    c = substr(s, i, 1)
+                    if (esc) {
+                        if (c == "n") out = out "\n"
+                        else if (c == "r") out = out "\r"
+                        else if (c == "t") out = out "\t"
+                        else out = out c
+                        esc = 0
+                    } else if (c == "\\") {
+                        esc = 1
+                    } else if (c == "\"") {
+                        break
+                    } else {
+                        out = out c
+                    }
+                }
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", out)
+                if (length(out) > 0) {
+                    if (length(out) > 500) out = substr(out, 1, 500) "..."
+                    msgs[++n] = out
+                }
+            }
+            END {
+                start = n > 2 ? n - 1 : 1
+                for (i = start; i <= n; i++) print msgs[i]
+            }
+        ' "$jsonl_path" 2>/dev/null || true
+    fi
+}
+
 # 5. Extract session_id and emit compact context-firewall output
 SESSION_ID="$(extract_session_id "$JSONL_FILE" "$STDERR_FILE")"
 EFFECTIVE_MODEL="${MODEL}"
@@ -512,6 +604,11 @@ if [[ "$EXIT_CODE" -ne 0 || "$HAS_SUMMARY" -eq 0 ]]; then
     if [[ -s "$STDERR_FILE" ]]; then
         printf '%s\n' "--- Stderr (last 30 lines) ---"
         tail -n 30 "$STDERR_FILE"
+    fi
+    AGENT_MESSAGES="$(extract_agent_messages "$JSONL_FILE")"
+    if [[ -n "$AGENT_MESSAGES" ]]; then
+        printf '%s\n' "--- Last Agent Commentary (up to 2) ---"
+        printf '%s\n' "$AGENT_MESSAGES"
     fi
 fi
 

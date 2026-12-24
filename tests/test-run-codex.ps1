@@ -164,13 +164,14 @@ if ($summaryOutPath -and $null -ne $env:MOCK_CODEX_SUMMARY) {
     [System.IO.File]::WriteAllText($summaryOutPath, $env:MOCK_CODEX_SUMMARY, $utf8NoBom)
 }
 
-if (-not [string]::IsNullOrEmpty($env:MOCK_CODEX_SLEEP_SECONDS)) {
-    Start-Sleep -Seconds ([int]$env:MOCK_CODEX_SLEEP_SECONDS)
-}
-
 if (-not [string]::IsNullOrEmpty($env:MOCK_CODEX_JSONL)) {
     [Console]::OutputEncoding = $utf8NoBom
     [Console]::Out.WriteLine($env:MOCK_CODEX_JSONL)
+    [Console]::Out.Flush()
+}
+
+if (-not [string]::IsNullOrEmpty($env:MOCK_CODEX_SLEEP_SECONDS)) {
+    Start-Sleep -Seconds ([int]$env:MOCK_CODEX_SLEEP_SECONDS)
 }
 
 if (-not [string]::IsNullOrEmpty($env:MOCK_CODEX_STDERR)) {
@@ -230,12 +231,25 @@ exit $code
         Assert-True ($logged1 -contains "--ephemeral") "--ephemeral passed"
         Assert-True ($logged1 -contains "--worktree") "--worktree passed"
         Assert-True ($logged1 -contains "env-test-model") "CODEX_WORKER_MODEL default used"
-        Assert-True ($logged1 -contains 'model_reasoning_effort="medium"') "CODEX_WORKER_REASONING_EFFORT default used"
+        $effortIdx1 = [Array]::IndexOf($logged1, "--effort")
+        Assert-True ($effortIdx1 -ge 0 -and ($effortIdx1 + 1) -lt $logged1.Count -and $logged1[$effortIdx1 + 1] -eq "medium") "CODEX_WORKER_REASONING_EFFORT passed via --effort medium"
+        Assert-NotContains ($logged1 -join " ") "model_reasoning_effort" "deprecated model_reasoning_effort not passed"
+        Assert-True ($logged1 -contains "--no-read-memories") "--no-read-memories passed by default on fresh exec"
+        if ($IsWindows) {
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_GLOBAL="NUL"') "Windows code mode sets GIT_CONFIG_GLOBAL=NUL"
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_COUNT="3"') "Windows code mode sets GIT_CONFIG_COUNT=3"
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_KEY_0="safe.directory"') "Windows code mode sets GIT_CONFIG_KEY_0"
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_VALUE_0="*"') "Windows code mode sets GIT_CONFIG_VALUE_0"
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_KEY_1="core.quotepath"') "Windows code mode sets GIT_CONFIG_KEY_1"
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_VALUE_1="false"') "Windows code mode sets GIT_CONFIG_VALUE_1"
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_KEY_2="core.excludesFile"') "Windows code mode sets GIT_CONFIG_KEY_2"
+            Assert-True ($logged1 -contains 'shell_environment_policy.set.GIT_CONFIG_VALUE_2=""') "Windows code mode sets GIT_CONFIG_VALUE_2 empty string"
+        }
         Assert-Contains $res1.Output "model: env-test-model" "stdout prints model"
         Assert-Contains $res1.Output "reasoning_effort: medium" "stdout prints reasoning_effort"
         Assert-Contains $res1.Output "codex_home: $($env:CODEX_HOME)" "stdout prints codex_home"
 
-        # Explicit overrides + workspace-write + empty model fallback
+        # Explicit overrides + workspace-write + -ReadMemories
         Reset-MockEnv
         Remove-Item Env:CODEX_WORKER_MODEL -ErrorAction SilentlyContinue
         Remove-Item Env:CODEX_WORKER_REASONING_EFFORT -ErrorAction SilentlyContinue
@@ -246,13 +260,17 @@ exit $code
             "-Mode", "code",
             "-Model", "explicit-model",
             "-ReasoningEffort", "high",
+            "-ReadMemories",
             "-RunName", "unit_a2"
         )
         Assert-Equal 0 $res2.ExitCode "explicit override exit code"
         $logged2 = @(ConvertFrom-Json ([System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_ARGS, $utf8NoBom)))
         Assert-True ($logged2 -contains "workspace-write") "workspace-write passed"
         Assert-True ($logged2 -contains "explicit-model") "explicit model passed"
-        Assert-True ($logged2 -contains 'model_reasoning_effort="high"') "explicit reasoning effort passed"
+        $effortIdx2 = [Array]::IndexOf($logged2, "--effort")
+        Assert-True ($effortIdx2 -ge 0 -and ($effortIdx2 + 1) -lt $logged2.Count -and $logged2[$effortIdx2 + 1] -eq "high") "explicit reasoning effort passed via --effort high"
+        Assert-NotContains ($logged2 -join " ") "model_reasoning_effort" "deprecated model_reasoning_effort not passed on override"
+        Assert-NotContains ($logged2 -join " ") "--no-read-memories" "-ReadMemories omits --no-read-memories"
         Assert-NotContains ($logged2 -join " ") "--ephemeral" "no --ephemeral when omitted"
         Assert-NotContains ($logged2 -join " ") "--worktree" "no --worktree when omitted"
 
@@ -265,12 +283,13 @@ exit $code
         )
         Assert-Equal 0 $res3.ExitCode "default config model exit code"
         $logged3 = @(ConvertFrom-Json ([System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_ARGS, $utf8NoBom)))
-        Assert-True ($logged3 -contains 'model_reasoning_effort="medium"') "default reasoning effort is medium"
+        $effortIdx3 = [Array]::IndexOf($logged3, "--effort")
+        Assert-True ($effortIdx3 -ge 0 -and ($effortIdx3 + 1) -lt $logged3.Count -and $logged3[$effortIdx3 + 1] -eq "medium") "default reasoning effort is --effort medium"
         Assert-Contains $res3.Output "model: (from config.toml)" "empty model displays config.toml fallback"
         Assert-Contains $res3.Output "reasoning_effort: medium" "default reasoning effort printed"
         Assert-Contains $res3.Output "timeout_seconds: 600" "default timeout_seconds printed"
 
-        # Explicit empty ReasoningEffort omits model_reasoning_effort to inherit config.toml
+        # Explicit empty ReasoningEffort omits --effort to inherit config.toml
         Reset-MockEnv
         $res4 = Invoke-RunCodex -Arguments @(
             "-WorkDir", $workDir,
@@ -280,11 +299,12 @@ exit $code
         )
         Assert-Equal 0 $res4.ExitCode "empty reasoning effort exit code"
         $logged4 = @(ConvertFrom-Json ([System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_ARGS, $utf8NoBom)))
-        Assert-NotContains ($logged4 -join " ") "model_reasoning_effort" "empty reasoning effort omits config flag"
+        Assert-NotContains ($logged4 -join " ") "--effort" "empty reasoning effort omits --effort flag"
+        Assert-NotContains ($logged4 -join " ") "model_reasoning_effort" "empty reasoning effort omits model_reasoning_effort flag"
         Assert-NotContains $res4.Output "reasoning_effort:" "empty reasoning effort omitted from stdout"
     }
 
-    # (b) computer-use mode keeps node_repl
+    # (b) computer-use mode keeps node_repl and skips code-mode Git overrides/runtime note
     Run-TestCase "(b) computer-use mode preserves node_repl" {
         Reset-MockEnv
         $env:CODEX_WORKER_OUTPUT_DIR = $outBaseDir
@@ -297,7 +317,10 @@ exit $code
         )
         Assert-Equal 0 $res.ExitCode "computer-use exit code"
         $logged = @(ConvertFrom-Json ([System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_ARGS, $utf8NoBom)))
+        $receivedCuaStdin = [System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_STDIN, $utf8NoBom)
         Assert-True (-not ($logged -contains "mcp_servers.node_repl.enabled=false")) "computer-use must NOT disable node_repl"
+        Assert-NotContains ($logged -join " ") "GIT_CONFIG_GLOBAL" "computer-use must NOT inject GIT_CONFIG_GLOBAL"
+        Assert-NotContains $receivedCuaStdin "[Windows Sandbox Runtime Note]" "computer-use must NOT append Windows Sandbox Runtime Note"
         Assert-Contains $res.Output "mode: computer-use" "stdout reports computer-use mode"
     }
 
@@ -315,9 +338,17 @@ exit $code
         )
         Assert-Equal 0 $resUuid.ExitCode "resume UUID exit code"
         $loggedUuid = @(ConvertFrom-Json ([System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_ARGS, $utf8NoBom)))
+        $receivedResumeStdin = [System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_STDIN, $utf8NoBom)
         Assert-Equal "exec" $loggedUuid[0] "resume arg 0 is exec"
         Assert-Equal "resume" $loggedUuid[1] "resume arg 1 is resume"
         Assert-True ($loggedUuid -contains 'sandbox_mode="workspace-write"') "resume sets sandbox_mode"
+        $resumeEffortIdx = [Array]::IndexOf($loggedUuid, "--effort")
+        Assert-True ($resumeEffortIdx -ge 0 -and ($resumeEffortIdx + 1) -lt $loggedUuid.Count -and $loggedUuid[$resumeEffortIdx + 1] -eq "medium") "resume passes --effort medium"
+        Assert-NotContains ($loggedUuid -join " ") "--no-read-memories" "resume must NOT pass --no-read-memories"
+        Assert-NotContains $receivedResumeStdin "[Windows Sandbox Runtime Note]" "resume must NOT append Windows Sandbox Runtime Note"
+        if ($IsWindows) {
+            Assert-True ($loggedUuid -contains 'shell_environment_policy.set.GIT_CONFIG_GLOBAL="NUL"') "Windows resume code mode sets GIT_CONFIG_GLOBAL=NUL"
+        }
         Assert-Equal $uuid $loggedUuid[$loggedUuid.Count - 2] "resume passes UUID before -"
         Assert-Equal "-" $loggedUuid[$loggedUuid.Count - 1] "resume ends with -"
 
@@ -354,19 +385,33 @@ exit $code
         )
         Assert-Equal 0 $res.ExitCode "UTF-8 run exit code"
         $receivedStdin = [System.IO.File]::ReadAllText($env:MOCK_CODEX_LOG_STDIN, $utf8NoBom)
-        Assert-Equal $cnPrompt $receivedStdin "UTF-8 Chinese prompt preserved via stdin"
+        Assert-Contains $receivedStdin $cnPrompt "UTF-8 Chinese prompt preserved via stdin"
+        if ($IsWindows) {
+            $expectedForwardWorkDir = (Resolve-Path -LiteralPath $workDir).Path -replace '\\', '/'
+            Assert-Contains $receivedStdin "[Windows Sandbox Runtime Note]" "Windows code mode appends runtime note"
+            Assert-Contains $receivedStdin $expectedForwardWorkDir "runtime note expands forward-slash workDir"
+            Assert-NotContains $receivedStdin '$forwardWorkDir' "runtime note must NOT contain literal variable name"
+        }
         Assert-Contains $res.Output "session_id: $expectedSid" "nested session.id extracted"
         Assert-Contains $res.Output "... [truncated to 6000 chars; full summary at " "summary truncated at 6000 chars"
     }
 
-    # (e) Non-zero exit code + empty summary diagnostics output
+    # (e) Non-zero exit code + empty summary diagnostics output (incl. 267 hit count & agent commentary)
     Run-TestCase "(e) non-zero exit code and empty summary diagnostics" {
         Reset-MockEnv
         $env:CODEX_WORKER_OUTPUT_DIR = $outBaseDir
         $env:MOCK_CODEX_EXIT_CODE = "2"
         $env:MOCK_CODEX_SUMMARY = ""
-        $env:MOCK_CODEX_JSONL = '{"type":"turn.failed","message":"simulated failure"}'
-        $env:MOCK_CODEX_STDERR = "mock stderr line 1`nmock stderr line 2"
+        $longMsg3 = ("LONG_MSG_3_" + ("x" * 520))
+        $jsonlLines = @(
+            '{"type":"item.completed","item":{"type":"agent_message","text":"FIRST_COMMENTARY_OMITTED"}}',
+            '{"type":"item.completed","item":{"type":"agent_message","text":"SECOND_COMMENTARY_KEPT"}}',
+            ('{"type":"item.completed","item":{"type":"agent_message","text":"' + $longMsg3 + '"}}'),
+            '{"type":"error","message":"CreateProcessWithLogonW failed: 267 (ERROR_DIRECTORY)"}',
+            '{"type":"turn.failed","message":"simulated failure"}'
+        )
+        $env:MOCK_CODEX_JSONL = ($jsonlLines -join "`n")
+        $env:MOCK_CODEX_STDERR = "mock stderr line 1`nCreateProcessWithLogonW failed: 267`nmock stderr line 2"
 
         $res = Invoke-RunCodex -Arguments @(
             "-WorkDir", $workDir,
@@ -380,12 +425,18 @@ exit $code
         Assert-Contains $res.Output '"type":"turn.failed"' "error event included"
         Assert-Contains $res.Output "--- Stderr (last 30 lines) ---" "stderr section printed"
         Assert-Contains $res.Output "mock stderr line 2" "stderr line included"
+        Assert-Contains $res.Output "--- Windows Sandbox Error 267 Detected (2 hits) ---" "267 hit count printed"
+        Assert-Contains $res.Output "--- Last Agent Commentary (up to 2) ---" "agent commentary section printed"
+        Assert-NotContains $res.Output "FIRST_COMMENTARY_OMITTED" "only last 2 agent messages printed"
+        Assert-Contains $res.Output "SECOND_COMMENTARY_KEPT" "second agent message printed"
+        Assert-Contains $res.Output ($longMsg3.Substring(0, 500) + "...") "long third agent message truncated to 500 chars"
     }
 
-    # (e2) TimeoutSeconds enforcement
-    Run-TestCase "(e2) TimeoutSeconds terminates slow process with exit code 124" {
+    # (e2) TimeoutSeconds enforcement + real-time JSONL streaming before kill
+    Run-TestCase "(e2) TimeoutSeconds terminates slow process with exit code 124 and streams jsonl" {
         Reset-MockEnv
         $env:CODEX_WORKER_OUTPUT_DIR = $outBaseDir
+        $env:MOCK_CODEX_JSONL = '{"type":"thread.started","thread_id":"33333333-4444-5555-6666-777777777777","marker":"STREAMED_BEFORE_TIMEOUT"}'
         $env:MOCK_CODEX_SLEEP_SECONDS = "10"
         $env:MOCK_CODEX_SUMMARY = ""
 
@@ -399,6 +450,12 @@ exit $code
         Assert-Contains $res.Output "timeout_seconds: 2" "stdout prints timeout_seconds"
         Assert-Contains $res.Output "timed_out: true" "stdout prints timed_out flag"
         Assert-Contains $res.Output "=== TIMEOUT ===" "stdout prints TIMEOUT section"
+        $jsonlMatch = [regex]::Match($res.Output, '(?m)^jsonl_log:\s*(.+)$')
+        Assert-True $jsonlMatch.Success "jsonl_log path printed on timeout"
+        $timeoutJsonlPath = $jsonlMatch.Groups[1].Value.Trim()
+        Assert-True (Test-Path -LiteralPath $timeoutJsonlPath -PathType Leaf) "timeout jsonl log exists"
+        $timeoutJsonlText = [System.IO.File]::ReadAllText($timeoutJsonlPath, $utf8NoBom)
+        Assert-Contains $timeoutJsonlText "STREAMED_BEFORE_TIMEOUT" "jsonl streamed to disk before timeout kill"
     }
 
     # (f) scripts/install.ps1 copy mode, refuse overwrite without -Force, overwrite with -Force
@@ -532,25 +589,56 @@ exit "${MOCK_SH_EXIT:-0}"
             $env:MOCK_SH_EXIT = "0"
             $env:MOCK_SH_SLEEP = ""
 
-            # 1) Default reasoning_effort=medium, timeout_seconds=600, BSD-safe trim (no sed error, preserves indentation)
+            # 1) Default reasoning_effort=medium via --effort, --no-read-memories, timeout_seconds=600, BSD-safe trim
             $env:MOCK_SH_SUMMARY = "`n   Line one`n  indented line   `n"
             $res1 = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Bash parity default", "--run-name", "sh_h1")
             Assert-Equal 0 $res1.ExitCode "run-codex.sh default exit code"
             $args1 = [System.IO.File]::ReadAllText($shArgsFile, $utf8NoBom)
-            Assert-Contains $args1 'model_reasoning_effort="medium"' "run-codex.sh defaults reasoning effort to medium"
+            $args1Lines = @($args1 -split "`r?`n" | Where-Object { $_ -ne "" })
+            $shEffortIdx1 = [Array]::IndexOf($args1Lines, "--effort")
+            Assert-True ($shEffortIdx1 -ge 0 -and ($shEffortIdx1 + 1) -lt $args1Lines.Count -and $args1Lines[$shEffortIdx1 + 1] -eq "medium") "run-codex.sh defaults reasoning effort to --effort medium"
+            Assert-NotContains $args1 "model_reasoning_effort" "run-codex.sh does not pass deprecated model_reasoning_effort"
+            Assert-Contains $args1 "--no-read-memories" "run-codex.sh passes --no-read-memories on fresh exec"
             Assert-Contains $res1.Output "reasoning_effort: medium" "run-codex.sh prints reasoning_effort: medium"
             Assert-Contains $res1.Output "timeout_seconds: 600" "run-codex.sh prints timeout_seconds: 600"
             Assert-Contains $res1.Output "session_id: 22222222-3333-4444-5555-666666666666" "run-codex.sh extracts session_id"
             Assert-Contains $res1.Output "Line one" "run-codex.sh trims leading whitespace"
             Assert-NotContains $res1.Output "sed:" "run-codex.sh emits no sed error"
 
-            # 2) Explicit empty --reasoning-effort "" omits model_reasoning_effort (inherits config.toml)
+            # 2) Explicit empty --reasoning-effort "" omits --effort; --read-memories omits --no-read-memories
             $env:MOCK_SH_SUMMARY = "Empty effort summary."
-            $res2 = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Inherit config effort", "--reasoning-effort", "", "--run-name", "sh_h2")
+            $res2 = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Inherit config effort", "--reasoning-effort", "", "--read-memories", "--run-name", "sh_h2")
             Assert-Equal 0 $res2.ExitCode "run-codex.sh empty effort exit code"
             $args2 = [System.IO.File]::ReadAllText($shArgsFile, $utf8NoBom)
+            Assert-NotContains $args2 "--effort" "run-codex.sh omits --effort when empty"
             Assert-NotContains $args2 "model_reasoning_effort" "run-codex.sh omits model_reasoning_effort when empty"
+            Assert-NotContains $args2 "--no-read-memories" "run-codex.sh --read-memories omits --no-read-memories"
             Assert-NotContains $res2.Output "reasoning_effort:" "run-codex.sh omits reasoning_effort output when empty"
+
+            # 2b) --resume omits --no-read-memories
+            $env:MOCK_SH_SUMMARY = "Resume summary."
+            $res2b = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Resume check", "--resume", "last", "--run-name", "sh_h2b")
+            Assert-Equal 0 $res2b.ExitCode "run-codex.sh resume exit code"
+            $args2b = [System.IO.File]::ReadAllText($shArgsFile, $utf8NoBom)
+            Assert-NotContains $args2b "--no-read-memories" "run-codex.sh resume omits --no-read-memories"
+
+            # 2c) Failure diagnostics include Last Agent Commentary (up to 2)
+            $env:MOCK_SH_SUMMARY = ""
+            $env:MOCK_SH_EXIT = "2"
+            $env:MOCK_SH_JSONL = (@(
+                '{"type":"item.completed","item":{"type":"agent_message","text":"SH_MSG_1_SKIP"}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"SH_MSG_2_KEEP"}}',
+                '{"type":"item.completed","item":{"type":"agent_message","text":"SH_MSG_3_KEEP"}}',
+                '{"type":"turn.failed","message":"sh simulated failure"}'
+            ) -join "`n")
+            $res2c = Invoke-RunCodexSh -ShArgs @("--work-dir", $workDir, "--prompt", "Fail bash task", "--run-name", "sh_h2c")
+            Assert-Equal 2 $res2c.ExitCode "run-codex.sh failure exit code"
+            Assert-Contains $res2c.Output "--- Last Agent Commentary (up to 2) ---" "run-codex.sh prints agent commentary section"
+            Assert-NotContains $res2c.Output "SH_MSG_1_SKIP" "run-codex.sh prints only last 2 agent messages"
+            Assert-Contains $res2c.Output "SH_MSG_2_KEEP" "run-codex.sh prints second agent message"
+            Assert-Contains $res2c.Output "SH_MSG_3_KEEP" "run-codex.sh prints third agent message"
+            $env:MOCK_SH_EXIT = "0"
+            $env:MOCK_SH_JSONL = '{"type":"thread.started","thread_id":"22222222-3333-4444-5555-666666666666"}'
 
             # 3) --timeout-seconds 2 kills slow process with exit code 124 and returns promptly
             $env:MOCK_SH_SUMMARY = ""
